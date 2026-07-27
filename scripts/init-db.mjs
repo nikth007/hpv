@@ -12,20 +12,38 @@ if (!process.env.DATABASE_URL) {
 }
 
 const sql = neon(process.env.DATABASE_URL);
-const schemaPath = path.join(process.cwd(), 'sql', 'schema.sql');
-const schema = fs.readFileSync(schemaPath, 'utf8');
+const sqlDir = path.join(process.cwd(), 'sql');
+const migrationsDir = path.join(sqlDir, 'migrations');
 
-async function main() {
-  const statements = schema
+function statementsIn(file) {
+  return fs.readFileSync(file, 'utf8')
     .split(/;\s*(?:\n|$)/)
     .map((statement) => statement.trim())
-    .filter(Boolean);
+    .filter((statement) => statement && !statement.startsWith('--'));
+}
 
+async function apply(label, file) {
+  const statements = statementsIn(file);
   for (const statement of statements) {
     await sql.query(statement);
   }
+  console.log(`  ${label}: ${statements.length} statement(s)`);
+  return statements.length;
+}
 
-  console.log(`Schema created/updated (${statements.length} statements). Now run: npm run db:seed`);
+async function main() {
+  let total = await apply('schema.sql', path.join(sqlDir, 'schema.sql'));
+
+  // Migrations are additive and idempotent by construction (IF NOT EXISTS /
+  // ON CONFLICT DO NOTHING), so re-running db:init is always safe.
+  const migrations = fs.existsSync(migrationsDir)
+    ? fs.readdirSync(migrationsDir).filter((name) => name.endsWith('.sql')).sort()
+    : [];
+  for (const name of migrations) {
+    total += await apply(name, path.join(migrationsDir, name));
+  }
+
+  console.log(`Schema created/updated (${total} statements). Now run: npm run db:seed`);
 }
 
 main().catch((error) => {

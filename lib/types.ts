@@ -37,6 +37,7 @@ export type SessionUser = {
 export type Center = {
   id: string;
   code: string;
+  shortCode?: string;
   name: string;
   centerType: CenterType;
   district?: string;

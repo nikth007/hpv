@@ -4,7 +4,7 @@ import { auditLog } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from '@/lib/crypto';
 import { isDemoMode, query } from '@/lib/db';
-import { patientCode } from '@/lib/ids';
+import { nextPatientCode } from '@/lib/sequence';
 import { createPatient } from '@/lib/mock-store';
 import { patientSchema } from '@/lib/validators';
 
@@ -120,7 +120,7 @@ export async function POST(request: Request) {
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
          RETURNING id`,
         [
-          patientCode(user.centerCode),
+          await nextPatientCode(user.centerId),
           body.fullName.trim(),
           body.dob || null,
           body.ageYears || null,

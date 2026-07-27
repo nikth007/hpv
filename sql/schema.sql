@@ -3,6 +3,9 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS centers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   code TEXT UNIQUE NOT NULL,
+  -- Short code used in barcodes: HPV-[SHORT_CODE]-[YYYYMMDD]-[NNNN].
+  -- Backfilled from `code` by sql/migrations/001 when not set explicitly.
+  short_code TEXT,
   name TEXT NOT NULL,
   center_type TEXT NOT NULL CHECK (center_type IN ('hub','spoke')),
   district TEXT,
@@ -179,3 +182,13 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events(status);
 CREATE INDEX IF NOT EXISTS idx_outbox_events_event_type ON outbox_events(event_type);
+
+-- Daily per-centre counters for sample, patient and batch IDs. See
+-- sql/migrations/001_id_sequences_and_short_codes.sql.
+CREATE TABLE IF NOT EXISTS id_sequences (
+  scope TEXT NOT NULL,
+  seq_date DATE NOT NULL,
+  next_value INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (scope, seq_date)
+);

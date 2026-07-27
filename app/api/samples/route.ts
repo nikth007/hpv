@@ -6,15 +6,7 @@ import { isDemoMode, query } from '@/lib/db';
 import { createSample, listSamples } from '@/lib/mock-store';
 import { sampleSchema } from '@/lib/validators';
 import { IST_TODAY, istDate } from '@/lib/time';
-
-function dayCode() {
-  const d = new Date();
-  return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function sequentialSampleId(centerCode = 'HPV', sequence: number) {
-  return `HPV-${centerCode}-${dayCode()}-${String(sequence).padStart(4, '0')}`;
-}
+import { nextSampleId } from '@/lib/sequence';
 
 function sampleSelect() {
   return `
@@ -55,15 +47,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'This patient belongs to another centre, so you cannot collect their sample.' }, { status: 403 });
     }
 
-    const prefix = `HPV-${user.centerCode || 'HPV'}-${dayCode()}-`;
-    const countRows = await query<any>(
-      `SELECT count(*)::int as count FROM samples WHERE center_id = $1 AND sample_id LIKE $2`,
-      [user.centerId, `${prefix}%`]
-    );
-    let sampleCode = '';
+    // Sequence allocation is atomic, so concurrent coordinators at the same spoke
+    // cannot be handed the same barcode. One retry covers the case where the
+    // sequence table was seeded behind an ID issued by the old scheme.
     let rows: any[] = [];
-    for (let attempt = 1; attempt <= 25; attempt += 1) {
-      sampleCode = sequentialSampleId(user.centerCode, (countRows[0]?.count || 0) + attempt);
+    for (let attempt = 0; attempt < 3 && !rows.length; attempt += 1) {
+      const sampleCode = await nextSampleId(user.centerId);
       try {
         rows = await query<any>(
           `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by)
@@ -71,7 +60,6 @@ export async function POST(request: Request) {
            RETURNING id`,
           [sampleCode, body.patientId, user.centerId, body.collectionMode, user.id]
         );
-        break;
       } catch (error: any) {
         if (!String(error?.message || '').includes('duplicate key')) throw error;
       }

@@ -19,12 +19,15 @@ function hashPassword(password) {
 const sql = neon(process.env.DATABASE_URL);
 const passwordHash = hashPassword('welcome@123');
 
+// short_code is the barcode segment: HPV-[SHORT_CODE]-[YYYYMMDD]-[NNNN].
+// It is data, not code -- a new spoke is added by inserting a row here or
+// directly in the database, never by changing application logic.
 const centers = [
-  ['IOG-EGMORE', 'IOG Hospital, Egmore', 'hub', 'Chennai'],
-  ['STANLEY', 'Stanley', 'spoke', 'Chennai'],
-  ['KMC', 'KMC', 'spoke', 'Chennai'],
-  ['KGH-OMD', 'KGH / Omandurar Hospital', 'spoke', 'Chennai'],
-  ['PHC-CHC', 'PHC / CHC centers', 'spoke', 'Chennai']
+  ['IOG-EGMORE', 'IOG', 'IOG Hospital, Egmore', 'hub', 'Chennai'],
+  ['STANLEY', 'STN', 'Stanley', 'spoke', 'Chennai'],
+  ['KMC', 'KMC', 'KMC', 'spoke', 'Chennai'],
+  ['KGH-OMD', 'KGH', 'KGH / Omandurar Hospital', 'spoke', 'Chennai'],
+  ['PHC-CHC', 'PHC', 'PHC / CHC centers', 'spoke', 'Chennai']
 ];
 
 const users = [
@@ -37,12 +40,13 @@ const users = [
   ['phc', 'PHC/CHC Spoke User', 'spoke', 'PHC-CHC']
 ];
 
-async function upsertCenter([code, name, centerType, district]) {
+async function upsertCenter([code, shortCode, name, centerType, district]) {
   const rows = await sql`
-    INSERT INTO centers(code, name, center_type, district)
-    VALUES (${code}, ${name}, ${centerType}, ${district})
+    INSERT INTO centers(code, short_code, name, center_type, district)
+    VALUES (${code}, ${shortCode}, ${name}, ${centerType}, ${district})
     ON CONFLICT(code) DO UPDATE
-      SET name = EXCLUDED.name,
+      SET short_code = EXCLUDED.short_code,
+          name = EXCLUDED.name,
           center_type = EXCLUDED.center_type,
           district = EXCLUDED.district,
           active = TRUE,

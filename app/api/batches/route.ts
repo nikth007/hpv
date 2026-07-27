@@ -5,7 +5,7 @@ import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createBatch, listBatches } from '@/lib/mock-store';
 import { batchSchema } from '@/lib/validators';
-import { batchCode } from '@/lib/ids';
+import { nextBatchCode } from '@/lib/sequence';
 
 function batchSelect() {
   return `
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       `INSERT INTO dispatch_batches(batch_id, source_center_id, hub_center_id, status, sample_count, courier_name, dispatched_by)
        VALUES($1,$2,$3,'DISPATCHED',$4,$5,$6)
        RETURNING id`,
-      [batchCode(user.centerCode), user.centerId, hubId, eligible.length, body.courierName || null, user.id]
+      [await nextBatchCode(user.centerId), user.centerId, hubId, eligible.length, body.courierName || null, user.id]
     );
     const batchId = batchRows[0].id;
 

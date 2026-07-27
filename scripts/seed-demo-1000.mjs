@@ -25,8 +25,24 @@ function hmac(value) {
   return crypto.createHmac('sha256', process.env.IDENTIFIER_PEPPER).update(String(value).toLowerCase()).digest('hex');
 }
 
-function code(prefix, centerCode, index) {
-  return `${prefix}-${centerCode}-${String(index).padStart(5, '0')}`;
+// Same format the application issues: PREFIX-[SHORT_CODE]-[YYYYMMDD]-[NNNN].
+function code(prefix, shortCode, isoDateValue, index) {
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date(isoDateValue)).replaceAll('-', '');
+  return `${prefix}-${shortCode}-${day}-${String(index).padStart(4, '0')}`;
+}
+
+// Per (scope, IST date) counter mirroring the id_sequences table.
+const seedSequences = new Map();
+function nextSeq(scope, isoDateValue) {
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date(isoDateValue));
+  const key = `${scope}|${day}`;
+  const next = (seedSequences.get(key) || 0) + 1;
+  seedSequences.set(key, next);
+  return { next, day };
 }
 
 function aadhaarFor(index) {
@@ -47,8 +63,12 @@ function isPositive(result) {
   return result.startsWith('POSITIVE');
 }
 
+function shortOf(center) {
+  return (center.short_code || center.code.replace(/[^A-Za-z0-9]/g, '').slice(0, 3)).toUpperCase();
+}
+
 async function centerByCode(codeValue) {
-  const rows = await sql`SELECT id, code, name FROM centers WHERE code = ${codeValue}`;
+  const rows = await sql`SELECT id, code, short_code, name FROM centers WHERE code = ${codeValue}`;
   if (!rows[0]) throw new Error(`Center not found: ${codeValue}. Run npm run db:seed first.`);
   return rows[0];
 }
@@ -71,7 +91,7 @@ async function main() {
     const center = centers[centerCode];
     const rows = await sql`
       INSERT INTO dispatch_batches(batch_id, source_center_id, hub_center_id, status, sample_count, courier_name, dispatched_by)
-      VALUES (${code('BATCH', center.code, 1)}, ${center.id}, ${hub.id}, 'DISPATCHED', 0, 'Demo transport', ${adminUser.id})
+      VALUES (${code('BATCH', shortOf(center), new Date().toISOString(), 1)}, ${center.id}, ${hub.id}, 'DISPATCHED', 0, 'Demo transport', ${adminUser.id})
       ON CONFLICT(batch_id) DO UPDATE SET source_center_id = EXCLUDED.source_center_id
       RETURNING id
     `;
@@ -86,12 +106,14 @@ async function main() {
     const abha = abhaFor(i);
     const dob = `${1975 + (i % 28)}-${String((i % 12) + 1).padStart(2, '0')}-${String((i % 27) + 1).padStart(2, '0')}`;
     const mobile = `9${String(100000000 + i).slice(-9)}`;
-    const patientCode = code('PT', center.code, i);
-    const sampleCode = code('HPV', center.code, i);
+    const patientDate = isoDate(i % 30);
+    const sampleDate = isoDate(i % 21);
+    const patientCode = code('PT', shortOf(center), patientDate, nextSeq(`patient:${center.id}`, patientDate).next);
+    const sampleCode = code('HPV', shortOf(center), sampleDate, nextSeq(`sample:${center.id}`, sampleDate).next);
 
     const patientRows = await sql`
       INSERT INTO patients(patient_code, full_name, dob, age_years, gender, mobile, address, center_id, consent, created_by, created_at)
-      VALUES (${patientCode}, ${fullName}, ${dob}, ${48 + (i % 12)}, 'female', ${mobile}, ${`Ward ${i % 50}, Chennai`}, ${center.id}, TRUE, ${adminUser.id}, ${isoDate(i % 30)})
+      VALUES (${patientCode}, ${fullName}, ${dob}, ${48 + (i % 12)}, 'female', ${mobile}, ${`Ward ${i % 50}, Chennai`}, ${center.id}, TRUE, ${adminUser.id}, ${patientDate})
       ON CONFLICT(patient_code) DO UPDATE SET full_name = EXCLUDED.full_name, mobile = EXCLUDED.mobile
       RETURNING id
     `;
@@ -111,7 +133,7 @@ async function main() {
     const status = i % 10 === 0 ? 'REFERRED' : i % 5 === 0 ? 'REPORTED' : i % 4 === 0 ? 'RECEIVED_AT_HUB' : i % 3 === 0 ? 'DISPATCHED' : 'COLLECTED';
     const sampleRows = await sql`
       INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collection_date, collected_by, status)
-      VALUES (${sampleCode}, ${patientId}, ${center.id}, 'PROVIDER_COLLECTED', ${isoDate(i % 21)}, ${adminUser.id}, ${status})
+      VALUES (${sampleCode}, ${patientId}, ${center.id}, 'PROVIDER_COLLECTED', ${sampleDate}, ${adminUser.id}, ${status})
       ON CONFLICT(sample_id) DO UPDATE SET status = EXCLUDED.status
       RETURNING id
     `;
@@ -151,6 +173,18 @@ async function main() {
           status = 'DISPATCHED',
           updated_at = now()
       WHERE id = ${batchId}
+    `;
+  }
+
+  // Advance id_sequences past everything just inserted, otherwise the first live
+  // registration would allocate sequence 1 and collide with a seeded barcode.
+  for (const [key, value] of seedSequences) {
+    const [scope, day] = key.split('|');
+    await sql`
+      INSERT INTO id_sequences(scope, seq_date, next_value)
+      VALUES (${scope}, ${day}::date, ${value})
+      ON CONFLICT (scope, seq_date)
+        DO UPDATE SET next_value = GREATEST(id_sequences.next_value, EXCLUDED.next_value), updated_at = now()
     `;
   }
 

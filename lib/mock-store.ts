@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser } from './types';
-import { batchCode, patientCode } from './ids';
+import { batchCode, patientCode, sampleId as formatSampleId, istDateCode, scopeFor, shortCodeFor } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
 import { isIstToday } from './time';
 import { AppError } from './api-error';
 
 export const demoCenters: Center[] = [
-  { id: 'center-hub-iog', code: 'IOG-EGMORE', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
-  { id: 'center-stanley', code: 'STANLEY', name: 'Stanley', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-kmc', code: 'KMC', name: 'KMC', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-kgh', code: 'KGH-OMD', name: 'KGH / Omandurar Hospital', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-phc', code: 'PHC-CHC', name: 'PHC / CHC centers', centerType: 'spoke', district: 'Chennai' }
+  { id: 'center-hub-iog', code: 'IOG-EGMORE', shortCode: 'IOG', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
+  { id: 'center-stanley', code: 'STANLEY', shortCode: 'STN', name: 'Stanley', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-kmc', code: 'KMC', shortCode: 'KMC', name: 'KMC', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-kgh', code: 'KGH-OMD', shortCode: 'KGH', name: 'KGH / Omandurar Hospital', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-phc', code: 'PHC-CHC', shortCode: 'PHC', name: 'PHC / CHC centers', centerType: 'spoke', district: 'Chennai' }
 ];
 
 export const demoUsers: Array<SessionUser & { passwordHash: string }> = [
@@ -43,6 +43,7 @@ const store = globalThis as typeof globalThis & {
   __hpvBatchSamples?: BatchSample[];
   __hpvResults?: LabResult[];
   __hpvReferrals?: Referral[];
+  __hpvSequences?: Record<string, number>;
 };
 
 store.__hpvPatients ??= [];
@@ -51,6 +52,13 @@ store.__hpvBatches ??= [];
 store.__hpvBatchSamples ??= [];
 store.__hpvResults ??= [];
 store.__hpvReferrals ??= [];
+store.__hpvSequences ??= {};
+
+function demoSequence(kind: 'sample' | 'patient' | 'batch', centerId?: string | null) {
+  const key = `${scopeFor(kind, centerId)}|${istDateCode()}`;
+  store.__hpvSequences![key] = (store.__hpvSequences![key] || 0) + 1;
+  return store.__hpvSequences![key];
+}
 
 export function getDemoUser(username: string) {
   return demoUsers.find((u) => u.username.toLowerCase() === username.toLowerCase());
@@ -195,7 +203,7 @@ export function createPatient(input: any, user: SessionUser) {
   const center = getCenter(user.centerId);
   const patient: InternalPatient = {
     id: randomUUID(),
-    patientCode: patientCode(center?.code),
+    patientCode: patientCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('patient', user.centerId)),
     fullName: input.fullName,
     dob: input.dob || undefined,
     ageYears: input.ageYears ? Number(input.ageYears) : undefined,
@@ -218,12 +226,9 @@ export function createSample(input: any, user: SessionUser) {
   if (!patient) throw new AppError('That patient could not be found.', 404);
   if (user.role === 'spoke' && patient.centerId !== user.centerId) throw new AppError('This patient belongs to another centre, so you cannot collect their sample.', 403);
   const center = getCenter(user.centerId || patient.centerId);
-  const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
-  const prefix = `HPV-${center?.code || 'HPV'}-${today}-`;
-  const sequence = store.__hpvSamples!.filter((s) => s.sampleId.startsWith(prefix)).length + 1;
   const sample: Sample = {
     id: randomUUID(),
-    sampleId: `${prefix}${String(sequence).padStart(4, '0')}`,
+    sampleId: formatSampleId(shortCodeFor(center?.code, center?.shortCode), demoSequence('sample', center?.id)),
     patientId: patient.id,
     patientName: patient.fullName,
     aadhaarLast4: patient.aadhaarLast4,
@@ -273,7 +278,7 @@ export function createBatch(input: any, user: SessionUser) {
   if (!samples.length) throw new AppError('None of the selected samples are still waiting for dispatch. Refresh the list and try again.');
   const batch: Batch = {
     id: randomUUID(),
-    batchId: batchCode(center?.code),
+    batchId: batchCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('batch', user.centerId)),
     sourceCenterId: center?.id || samples[0].centerId,
     sourceCenterName: center?.name || samples[0].centerName,
     hubCenterId: hub.id,
