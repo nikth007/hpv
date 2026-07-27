@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { dashboardFor } from '@/lib/mock-store';
+import { IST_TODAY, istDate } from '@/lib/time';
 
 export async function GET() {
   try {
@@ -9,6 +10,36 @@ export async function GET() {
     if (isDemoMode) return NextResponse.json(dashboardFor(user));
 
     const centerScope = user.role === 'spoke' ? user.centerId : null;
+
+    // The five numbers on the spoke coordinator's home screen. Day boundaries are
+    // IST so the counts reset at local midnight, not at 05:30 IST.
+    const spokeToday = await query<any>(
+      `SELECT
+        (SELECT count(*)::int FROM samples s
+          WHERE ($1::uuid IS NULL OR s.center_id = $1)
+            AND ${istDate('s.collection_date')} = ${IST_TODAY}) as "registeredToday",
+        (SELECT count(*)::int FROM samples s
+          JOIN dispatch_batch_samples dbs ON dbs.sample_id = s.id
+          JOIN dispatch_batches b ON b.id = dbs.dispatch_batch_id
+          WHERE ($1::uuid IS NULL OR s.center_id = $1)
+            AND ${istDate('b.dispatched_at')} = ${IST_TODAY}) as "dispatchedToday",
+        (SELECT count(*)::int FROM samples s
+          WHERE ($1::uuid IS NULL OR s.center_id = $1)
+            AND s.status = 'COLLECTED') as "pendingDispatch",
+        (SELECT count(*)::int FROM lab_results lr
+          JOIN samples s ON s.id = lr.sample_id
+          WHERE ($1::uuid IS NULL OR s.center_id = $1)
+            AND ${istDate('lr.reported_at')} = ${IST_TODAY}) as "resultsToday",
+        (SELECT count(*)::int FROM samples s
+          WHERE ($1::uuid IS NULL OR s.center_id = $1)
+            AND s.status IN ('DISPATCHED','RECEIVED_AT_HUB','IN_PROCESS')
+            AND NOT EXISTS (SELECT 1 FROM lab_results lr WHERE lr.sample_id = s.id)) as "awaitingResults",
+        (SELECT b.id::text FROM dispatch_batches b
+          WHERE ($1::uuid IS NULL OR b.source_center_id = $1)
+            AND ${istDate('b.dispatched_at')} = ${IST_TODAY}
+          ORDER BY b.dispatched_at DESC LIMIT 1) as "latestBatchId"`,
+      [centerScope]
+    );
     const counts = await query<any>(
       `SELECT
         (SELECT count(*)::int FROM patients p WHERE ($1::uuid IS NULL OR p.center_id = $1)) as "totalPatients",
@@ -97,6 +128,7 @@ export async function GET() {
 
     return NextResponse.json({
       ...counts[0],
+      spokeToday: spokeToday[0],
       samplesByCenter,
       dailyTrend,
       centerPerformance,

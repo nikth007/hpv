@@ -248,6 +248,51 @@ button { cursor: pointer; }
 }
 .manifest { background: white; }
 
+/* Spoke coordinator "today" card */
+.today-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  max-width: 720px;
+}
+.today-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.today-head strong { font-size: 16px; }
+.today-head span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.today-rows { list-style: none; margin: 0; padding: 0; }
+.today-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(140px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #eaecf0;
+}
+.today-rows li:last-child { border-bottom: 0; }
+.today-label { display: grid; gap: 2px; min-width: 0; }
+.today-label strong { font-size: 15px; }
+.today-label span { color: var(--muted); font-size: 12px; }
+.today-num {
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 56px;
+}
+.today-action { display: flex; justify-content: flex-end; }
+.today-action .btn { min-height: 44px; white-space: nowrap; }
+
 @media (max-width: 960px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: relative; min-height: auto; }
@@ -259,6 +304,9 @@ button { cursor: pointer; }
   .stepper { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; }
   .title { font-size: 24px; }
+  .today-rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-action { grid-column: 1 / -1; justify-content: stretch; }
+  .today-action .btn { width: 100%; }
 }
 
 @media print {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser } from './types';
 import { batchCode, patientCode } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
+import { isIstToday } from './time';
 
 export const demoCenters: Center[] = [
   { id: 'center-hub-iog', code: 'IOG-EGMORE', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
@@ -86,6 +87,29 @@ function patientPublic(p: InternalPatient): Patient {
   return patient;
 }
 
+function spokeTodayFor(user: SessionUser) {
+  const samples = visibleSamples(user);
+  const batches = visibleBatches(user);
+  const sampleIds = new Set(samples.map((s) => s.id));
+  const todayBatches = batches.filter((b) => isIstToday(b.dispatchedAt));
+  const todayBatchIds = new Set(todayBatches.map((b) => b.id));
+  const results = store.__hpvResults!.filter((r) => sampleIds.has(r.sampleId));
+  const resultedSampleIds = new Set(results.map((r) => r.sampleId));
+
+  return {
+    registeredToday: samples.filter((s) => isIstToday(s.collectionDate)).length,
+    dispatchedToday: store.__hpvBatchSamples!.filter(
+      (bs) => todayBatchIds.has(bs.batchId) && sampleIds.has(bs.sampleId)
+    ).length,
+    pendingDispatch: samples.filter((s) => s.status === 'COLLECTED').length,
+    resultsToday: results.filter((r) => isIstToday(r.reportedAt)).length,
+    awaitingResults: samples.filter(
+      (s) => ['DISPATCHED', 'RECEIVED_AT_HUB', 'IN_PROCESS'].includes(s.status) && !resultedSampleIds.has(s.id)
+    ).length,
+    latestBatchId: todayBatches[todayBatches.length - 1]?.id ?? null
+  };
+}
+
 export function dashboardFor(user: SessionUser) {
   const patients = visiblePatients(user);
   const samples = visibleSamples(user);
@@ -98,6 +122,7 @@ export function dashboardFor(user: SessionUser) {
     : store.__hpvResults!;
 
   return {
+    spokeToday: spokeTodayFor(user),
     totalPatients: patients.length,
     uniquePatients: patients.length,
     totalSamples: samples.length,
@@ -212,7 +237,10 @@ export function createSample(input: any, user: SessionUser) {
   return sample;
 }
 
-export function listSamples(user: SessionUser, options: { id?: string; ids?: string[]; labPending?: boolean; status?: string; q?: string; today?: boolean } = {}) {
+export function listSamples(
+  user: SessionUser,
+  options: { id?: string; ids?: string[]; labPending?: boolean; status?: string; q?: string; today?: boolean; resulted?: boolean } = {}
+) {
   let samples = visibleSamples(user);
   if (options.ids?.length) samples = samples.filter((s) => options.ids!.includes(s.id));
   if (options.id) samples = samples.filter((s) => s.id === options.id || s.sampleId === options.id);
@@ -221,13 +249,19 @@ export function listSamples(user: SessionUser, options: { id?: string; ids?: str
     samples = samples.filter((s) => s.sampleId.toLowerCase().includes(q) || s.patientName?.toLowerCase().includes(q));
   }
   if (options.status) samples = samples.filter((s) => s.status === options.status);
-  if (options.today) samples = samples.filter((s) => s.collectionDate.slice(0, 10) === new Date().toISOString().slice(0, 10));
+  if (options.today) samples = samples.filter((s) => isIstToday(s.collectionDate));
   if (options.labPending) {
     samples = samples.filter(
       (s) => (s.status === 'RECEIVED_AT_HUB' || s.status === 'IN_PROCESS') && !store.__hpvResults!.some((r) => r.sampleId === s.id)
     );
   }
-  return samples.slice().reverse();
+  if (options.resulted) {
+    samples = samples.filter((s) => store.__hpvResults!.some((r) => r.sampleId === s.id));
+  }
+  return samples.slice().reverse().map((sample) => {
+    const result = store.__hpvResults!.find((r) => r.sampleId === sample.id);
+    return result ? { ...sample, result: result.result, reportedAt: result.reportedAt } : sample;
+  });
 }
 
 export function createBatch(input: any, user: SessionUser) {

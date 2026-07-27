@@ -4,6 +4,7 @@ import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createSample, listSamples } from '@/lib/mock-store';
 import { sampleSchema } from '@/lib/validators';
+import { IST_TODAY, istDate } from '@/lib/time';
 
 function dayCode() {
   const d = new Date();
@@ -26,11 +27,14 @@ function sampleSelect() {
            s.collection_mode as "collectionMode",
            s.collection_date as "collectionDate",
            s.status,
-           s.condition_status as "conditionStatus"
+           s.condition_status as "conditionStatus",
+           lr.result,
+           lr.reported_at as "reportedAt"
     FROM samples s
     JOIN patients p ON p.id = s.patient_id
     LEFT JOIN patient_identifiers pi ON pi.patient_id = p.id
     JOIN centers c ON c.id = s.center_id
+    LEFT JOIN lab_results lr ON lr.sample_id = s.id
   `;
 }
 
@@ -93,7 +97,8 @@ export async function GET(request: Request) {
     const status = url.searchParams.get('status') || undefined;
     const q = url.searchParams.get('q') || undefined;
     const today = url.searchParams.get('today') === 'true';
-    if (isDemoMode) return NextResponse.json({ samples: listSamples(user, { id, ids, labPending, status, q, today }) });
+    const resulted = url.searchParams.get('resulted') === 'true';
+    if (isDemoMode) return NextResponse.json({ samples: listSamples(user, { id, ids, labPending, status, q, today, resulted }) });
 
     const params: any[] = [];
     let where = 'WHERE TRUE';
@@ -114,7 +119,10 @@ export async function GET(request: Request) {
       where += ` AND s.status = $${params.length}`;
     }
     if (today) {
-      where += ` AND date(s.collection_date) = current_date`;
+      where += ` AND ${istDate('s.collection_date')} = ${IST_TODAY}`;
+    }
+    if (resulted) {
+      where += ` AND lr.id IS NOT NULL`;
     }
     if (labPending) {
       where += ` AND s.status IN ('RECEIVED_AT_HUB','IN_PROCESS')`;

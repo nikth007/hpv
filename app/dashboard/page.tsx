@@ -1,9 +1,10 @@
 'use client';
 
-import { ClipboardList, FlaskConical, PackageCheck, Search, TestTube2 } from 'lucide-react';
+import { ClipboardList, FlaskConical, PackageCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import SpokeTodayCard from '@/components/SpokeTodayCard';
 import StatCard from '@/components/StatCard';
 import type { SessionUser } from '@/lib/types';
 
@@ -27,25 +28,31 @@ export default function DashboardPage() {
     });
   }, []);
 
-  const spokeActions = [
-    { href: '/register', title: 'Register / Find Patient', text: 'Search Aadhaar, ABHA, or mobile first.', icon: Search },
-    { href: '/samples', title: 'Collect Sample', text: 'Create and print the sample barcode.', icon: TestTube2 },
-    { href: '/batches', title: 'Create Dispatch Batch', text: 'Select collected samples for IOG hub.', icon: ClipboardList }
-  ];
-
   const hubActions = [
     { href: '/hub', title: 'Receive Batches', text: 'Confirm incoming samples from spokes.', icon: PackageCheck },
     { href: '/referrals', title: 'Referral Follow-up', text: 'Track positive patients to closure.', icon: ClipboardList },
     { href: '/reports', title: 'Reports', text: 'Review reported results and trends.', icon: FlaskConical }
   ];
 
-  const actions = user?.role === 'spoke' ? spokeActions : hubActions;
+  // The spoke coordinator's home screen is deliberately just the five live numbers
+  // for today, each one action away from the screen that clears it.
+  if (user?.role === 'spoke') {
+    return (
+      <>
+        <PageHeader kicker="Spoke desk" title="Today at your center" />
+        {error && <div className="toast error">{error}</div>}
+        <SpokeTodayCard centerName={user.centerName} data={data?.spokeToday} loading={!data && !error} />
+      </>
+    );
+  }
+
+  const actions = hubActions;
 
   return (
     <>
       <PageHeader
-        kicker={user?.role === 'spoke' ? 'Spoke desk' : 'Monitoring'}
-        title={user?.role === 'spoke' ? 'Today at your center' : 'HPV screening dashboard'}
+        kicker="Monitoring"
+        title="HPV screening dashboard"
         subtitle={user?.centerName || 'IOG Hospital, Egmore'}
       />
       {error && <div className="toast error">{error}</div>}
