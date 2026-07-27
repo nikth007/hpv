@@ -91,6 +91,17 @@ export const receiveBatchSchema = z.object({
   damagedSampleIds: z.array(z.string()).default([])
 });
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD form');
+
+export const reportQuerySchema = z.object({
+  tab: z.enum(['daily', 'results', 'followup', 'turnaround']).default('daily'),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'must be a month in YYYY-MM form').optional(),
+  centerId: z.string().optional(),
+  format: z.enum(['json', 'csv']).default('json')
+});
+
 export const referralUpdateSchema = z.object({
   id: z.string().min(1),
   followUpStatus: z.enum(['PENDING_CONTACT', 'CONTACTED', 'APPOINTMENT_GIVEN', 'VISITED', 'LOST_TO_FOLLOWUP', 'COMPLETED']).optional(),

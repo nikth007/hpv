@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser } from './types';
 import { batchCode, patientCode, sampleId as formatSampleId, istDateCode, scopeFor, shortCodeFor } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
-import { isIstToday } from './time';
+import { isIstToday, istDayKey } from './time';
 import { AppError } from './api-error';
 
 export const demoCenters: Center[] = [
@@ -438,4 +438,166 @@ export function updateReferral(id: string, input: any) {
   referral.referredToCenterId = input.referredToCenterId || referral.referredToCenterId;
   referral.referredToCenterName = input.referredToCenterName || referral.referredToCenterName;
   return referral;
+}
+
+// Demo-mode equivalents of the programme reports. Same shapes as lib/reports.ts
+// so the /reports page behaves identically with or without a database.
+function istDay(value?: string | null) {
+  return value ? istDayKey(value) : '';
+}
+
+function inRange(value: string | null | undefined, range: { from: string; to: string }) {
+  const day = istDay(value);
+  return Boolean(day) && day >= range.from && day <= range.to;
+}
+
+function spokeCenters(centerId?: string | null) {
+  return demoCenters.filter((c) => c.centerType === 'spoke' && (!centerId || c.id === centerId));
+}
+
+function resultFor(sampleId: string) {
+  return store.__hpvResults!.find((r) => r.sampleId === sampleId);
+}
+
+function batchForSample(sampleId: string) {
+  const link = store.__hpvBatchSamples!.find((bs) => bs.sampleId === sampleId);
+  return link ? store.__hpvBatches!.find((b) => b.id === link.batchId) : undefined;
+}
+
+export function demoReport(tab: string, range: { from: string; to: string }, centerId?: string | null) {
+  const centers = spokeCenters(centerId);
+
+  if (tab === 'daily') {
+    return {
+      rows: centers.map((center) => {
+        const samples = store.__hpvSamples!.filter((s) => s.centerId === center.id);
+        return {
+          centerId: center.id,
+          centerName: center.name,
+          registered: samples.filter((s) => inRange(s.collectionDate, range)).length,
+          dispatched: samples.filter((s) => inRange(batchForSample(s.id)?.dispatchedAt, range)).length,
+          receivedAtHub: samples.filter((s) => inRange(batchForSample(s.id)?.receivedAt, range)).length,
+          resulted: samples.filter((s) => inRange(resultFor(s.id)?.reportedAt, range)).length,
+          pendingResult: samples.filter(
+            (s) => ['DISPATCHED', 'RECEIVED_AT_HUB', 'IN_PROCESS'].includes(s.status) && !resultFor(s.id)
+          ).length
+        };
+      })
+    };
+  }
+
+  if (tab === 'results') {
+    const rows = centers.map((center) => {
+      const results = store.__hpvSamples!
+        .filter((s) => s.centerId === center.id)
+        .map((s) => resultFor(s.id))
+        .filter((r): r is LabResult => Boolean(r) && inRange(r!.reportedAt, range));
+      const count = (value: string) => results.filter((r) => r.result === value).length;
+      const positive = results.filter((r) => isPositive(r.result)).length;
+      return {
+        centerId: center.id,
+        centerName: center.name,
+        screened: results.length,
+        positive,
+        hpv16: count('POSITIVE_HPV_16'),
+        hpv18: count('POSITIVE_HPV_18'),
+        otherHighRisk: count('POSITIVE_OTHER_HR_HPV'),
+        negative: count('NEGATIVE'),
+        inadequate: count('INVALID_REPEAT_REQUIRED'),
+        positivityRate: results.length ? Math.round((positive / results.length) * 1000) / 10 : 0
+      };
+    });
+    const referrals = store.__hpvReferrals!.filter((r) => isPositive(r.result));
+    const attended = referrals.filter((r) => ['VISITED', 'COMPLETED'].includes(r.followUpStatus)).length;
+    const totalScreened = store.__hpvResults!.length;
+    const totalPositive = store.__hpvResults!.filter((r) => isPositive(r.result)).length;
+    return {
+      rows,
+      summary: {
+        totalSamples: store.__hpvSamples!.length,
+        totalScreened,
+        totalPositive,
+        totalReferrals: referrals.length,
+        referralsAttended: attended,
+        referralsLost: referrals.filter((r) => r.followUpStatus === 'LOST_TO_FOLLOWUP').length,
+        positivityRate: totalScreened ? Math.round((totalPositive / totalScreened) * 1000) / 10 : 0,
+        referralConversionRate: referrals.length ? Math.round((attended / referrals.length) * 1000) / 10 : 0
+      }
+    };
+  }
+
+  if (tab === 'followup') {
+    const today = istDayKey(new Date());
+    return {
+      rows: store.__hpvReferrals!
+        .filter((r) => isPositive(r.result))
+        .map((referral) => {
+          const sample = store.__hpvSamples!.find((s) => s.id === referral.sampleId);
+          const patient = store.__hpvPatients!.find((p) => p.id === referral.patientId);
+          const result = referral.sampleId ? resultFor(referral.sampleId) : undefined;
+          const resultDay = istDay(result?.reportedAt);
+          return {
+            id: referral.id,
+            patientName: referral.patientName || patient?.fullName,
+            mobile: patient?.mobile,
+            sampleCode: referral.sampleCode || sample?.sampleId,
+            centerName: sample?.centerName,
+            result: referral.result,
+            resultDate: result?.reportedAt,
+            followUpStatus: referral.followUpStatus,
+            followUpDate: referral.followUpDate,
+            notes: referral.notes,
+            daysSinceResult: resultDay
+              ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${resultDay}T00:00:00Z`)) / 86400000)
+              : null
+          };
+        })
+        .filter((row) => !centerId || store.__hpvSamples!.some((s) => s.sampleId === row.sampleCode && s.centerId === centerId))
+    };
+  }
+
+  // turnaround
+  const days = (later?: string | null, earlier?: string | null) =>
+    later && earlier ? (Date.parse(later) - Date.parse(earlier)) / 86400000 : null;
+  const mean = (values: Array<number | null>) => {
+    const present = values.filter((v): v is number => v !== null);
+    return present.length ? Math.round((present.reduce((a, b) => a + b, 0) / present.length) * 10) / 10 : null;
+  };
+
+  const breaches: any[] = [];
+  const rows = centers.map((center) => {
+    const samples = store.__hpvSamples!
+      .filter((s) => s.centerId === center.id)
+      .map((s) => ({ sample: s, batch: batchForSample(s.id), result: resultFor(s.id) }))
+      .filter((row) => row.result && inRange(row.result.reportedAt, range));
+
+    for (const row of samples) {
+      const total = days(row.result!.reportedAt, row.sample.collectionDate);
+      if (total !== null && total > 7) {
+        breaches.push({
+          sampleCode: row.sample.sampleId,
+          patientName: row.sample.patientName,
+          centerName: center.name,
+          collectionDate: row.sample.collectionDate,
+          reportedAt: row.result!.reportedAt,
+          totalDays: Math.round(total * 10) / 10
+        });
+      }
+    }
+
+    return {
+      centerId: center.id,
+      centerName: center.name,
+      resulted: samples.length,
+      collectionToDispatch: mean(samples.map((r) => days(r.batch?.dispatchedAt, r.sample.collectionDate))),
+      dispatchToReceipt: mean(samples.map((r) => days(r.batch?.receivedAt, r.batch?.dispatchedAt))),
+      receiptToResult: mean(samples.map((r) => days(r.result!.reportedAt, r.batch?.receivedAt))),
+      totalDays: mean(samples.map((r) => days(r.result!.reportedAt, r.sample.collectionDate))),
+      over7Days: samples.filter((r) => {
+        const total = days(r.result!.reportedAt, r.sample.collectionDate);
+        return total !== null && total > 7;
+      }).length
+    };
+  });
+  return { rows, breaches };
 }

@@ -353,3 +353,20 @@ button { cursor: pointer; }
   .label-sheet { page-break-inside: avoid; }
   .label-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Report tabs and the amber "needs chasing" row highlight */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: #344054;
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 14px;
+  min-height: 44px;
+}
+.tab.active { background: var(--blue); border-color: var(--blue); color: white; }
+.table tfoot td { border-top: 2px solid var(--line); background: #f9fafb; }
+.row-stale td { background: #fffaeb !important; }
+.row-stale td:first-child { box-shadow: inset 3px 0 0 var(--amber); }

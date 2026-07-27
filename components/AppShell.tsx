@@ -24,7 +24,7 @@ const nav: NavItem[] = [
   { label: 'Hub Receive', href: '/hub', roles: ['admin', 'hub'], icon: PackageCheck },
   { label: 'Lab', href: '/lab', roles: ['admin', 'lab'], icon: FlaskConical },
   { label: 'Referrals', href: '/referrals', roles: ['admin', 'hub', 'spoke'], icon: UsersRound },
-  { label: 'Reports', href: '/reports', roles: ['admin', 'hub', 'lab', 'spoke'], icon: BarChart3 },
+  { label: 'Reports', href: '/reports', roles: ['admin', 'hub'], icon: BarChart3 },
   { label: 'Admin', href: '/admin', roles: ['admin'], icon: Settings }
 ];
 
