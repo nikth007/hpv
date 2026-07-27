@@ -89,7 +89,8 @@ export async function GET(request: Request) {
     }
     if (q) {
       params.push(`%${q}%`);
-      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
+      // A woman phoning for her result gives a phone number, not a barcode.
+      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
     }
     if (resultFilter) {
       params.push(resultFilter);
@@ -100,6 +101,8 @@ export async function GET(request: Request) {
               r.sample_id as "sampleId",
               s.sample_id as "sampleCode",
               p.full_name as "patientName",
+              p.mobile,
+              p.patient_code as "patientCode",
               c.name as "centerName",
               r.result,
               r.remarks,
