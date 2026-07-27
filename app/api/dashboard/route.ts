@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { dashboardFor } from '@/lib/mock-store';
@@ -136,7 +137,7 @@ export async function GET() {
       batches,
       centers
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'dashboard');
   }
 }

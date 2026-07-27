@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, ClipboardList, FlaskConical, Home, LogOut, Menu, PackageCheck, Printer, Settings, UserPlus, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Role, SessionUser } from '@/lib/types';
+import { fetchJson } from '@/lib/fetch-json';
+import ConnectionBanner from '@/components/ConnectionBanner';
 
 type NavItem = {
   label: string;
@@ -41,7 +43,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
-    fetch('/api/auth/me').then((r) => r.json()).then((data) => {
+    fetchJson('/api/auth/me').then((r) => r.data || {}).then((data) => {
       if (!data.user && pathname !== '/login') router.replace('/login');
       setUser(data.user);
     });
@@ -109,7 +111,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        <ConnectionBanner />
+        {children}
+      </main>
     </div>
   );
 }

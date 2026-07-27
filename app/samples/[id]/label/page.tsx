@@ -5,6 +5,7 @@ import { Printer } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson } from '@/lib/fetch-json';
 
 export default function LabelPage() {
   const params = useParams<{ id: string }>();
@@ -13,12 +14,11 @@ export default function LabelPage() {
   const barcodeRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
-    fetch(`/api/samples?id=${encodeURIComponent(params.id)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else setSample(data.samples?.[0] || null);
-      });
+    fetchJson(`/api/samples?id=${encodeURIComponent(params.id)}`).then(({ ok, data, error }) => {
+      if (!ok) setError(error || 'This label could not be loaded.');
+      else if (!data.samples?.length) setError('That sample could not be found.');
+      else setSample(data.samples[0]);
+    });
   }, [params.id]);
 
   useEffect(() => {

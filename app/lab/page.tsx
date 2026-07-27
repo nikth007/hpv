@@ -3,6 +3,7 @@
 import { FlaskConical, RefreshCcw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 
 const resultOptions = [
   ['NEGATIVE', 'Negative'],
@@ -33,8 +34,8 @@ export default function LabPage() {
     const params = new URLSearchParams({ labPending: 'true' });
     if (q) params.set('q', q);
     const [sampleRes, resultRes] = await Promise.all([
-      fetch(`/api/samples?${params.toString()}`).then((r) => r.json()),
-      fetch('/api/lab/results').then((r) => r.json())
+      fetchJson(`/api/samples?${params.toString()}`).then((r) => r.data || {}),
+      fetchJson('/api/lab/results').then((r) => r.data || {})
     ]);
     setSamples(sampleRes.samples || []);
     setResults(resultRes.results || []);
@@ -44,13 +45,8 @@ export default function LabPage() {
 
   async function saveResult() {
     setMessage(null);
-    const res = await fetch('/api/lab/results', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sampleId, result, remarks })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not save result' });
+    const { ok, error } = await postJson('/api/lab/results', { sampleId, result, remarks });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: 'Result reported.' });
     setSampleId('');
     setRemarks('');

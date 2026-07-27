@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { AppError, errorResponse } from '@/lib/api-error';
 import { auditLog, outboxEvent } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -41,7 +42,7 @@ function sampleSelect() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'collect')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'collect')) return NextResponse.json({ error: 'Your role cannot collect samples.' }, { status: 403 });
     const body = sampleSchema.parse(await request.json());
     if (isDemoMode) {
       const sample = createSample(body, user);
@@ -49,9 +50,9 @@ export async function POST(request: Request) {
     }
 
     const patientRows = await query<any>(`SELECT id, center_id FROM patients WHERE id = $1 LIMIT 1`, [body.patientId]);
-    if (!patientRows.length) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
+    if (!patientRows.length) return NextResponse.json({ error: 'That patient could not be found.' }, { status: 404 });
     if (user.role === 'spoke' && patientRows[0].center_id !== user.centerId) {
-      return NextResponse.json({ error: 'Patient is outside your center' }, { status: 403 });
+      return NextResponse.json({ error: 'This patient belongs to another centre, so you cannot collect their sample.' }, { status: 403 });
     }
 
     const prefix = `HPV-${user.centerCode || 'HPV'}-${dayCode()}-`;
@@ -75,15 +76,15 @@ export async function POST(request: Request) {
         if (!String(error?.message || '').includes('duplicate key')) throw error;
       }
     }
-    if (!rows.length) throw new Error('Could not generate a unique sample barcode. Try again.');
+    if (!rows.length) throw new AppError('Could not generate a sample barcode just now. Please try again.', 409);
 
     const sampleId = rows[0].id;
     const sampleRows = await query<any>(`${sampleSelect()} WHERE s.id = $1`, [sampleId]);
     await auditLog(user, 'SAMPLE_CREATED', 'sample', sampleId, { sampleId: sampleRows[0].sampleId, patientId: body.patientId });
     await outboxEvent('SAMPLE_COLLECTED', 'sample', sampleId, sampleRows[0]);
     return NextResponse.json({ sample: sampleRows[0] }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not create sample' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'samples');
   }
 }
 
@@ -135,7 +136,7 @@ export async function GET(request: Request) {
 
     const samples = await query<any>(`${sampleSelect()} ${where} ORDER BY s.created_at DESC LIMIT 200`, params);
     return NextResponse.json({ samples });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'samples');
   }
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog, outboxEvent } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -17,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       `SELECT id, status FROM dispatch_batches WHERE id = $1 LIMIT 1`,
       [id]
     );
-    if (!batchRows.length) return NextResponse.json({ error: 'Batch not found' }, { status: 404 });
+    if (!batchRows.length) return NextResponse.json({ error: 'That dispatch batch could not be found.' }, { status: 404 });
     if (batchRows[0].status !== 'DISPATCHED') {
       return NextResponse.json({ error: 'This batch has already been received.' }, { status: 409 });
     }
@@ -26,7 +27,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       `SELECT sample_id as "sampleId" FROM dispatch_batch_samples WHERE dispatch_batch_id = $1`,
       [id]
     );
-    if (!links.length) return NextResponse.json({ error: 'Batch has no samples' }, { status: 404 });
+    if (!links.length) return NextResponse.json({ error: 'This dispatch batch has no samples listed against it.' }, { status: 404 });
 
     const missing = new Set(body.missingSampleIds);
     const damaged = new Set(body.damagedSampleIds);
@@ -61,7 +62,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
        RETURNING id, batch_id as "batchId", status, received_at as "receivedAt"`,
       [status, user.id, id]
     );
-    if (!updatedBatchRows.length) return NextResponse.json({ error: 'Batch not found' }, { status: 404 });
+    if (!updatedBatchRows.length) return NextResponse.json({ error: 'That dispatch batch could not be found.' }, { status: 404 });
 
     await auditLog(user, 'BATCH_RECEIVED', 'dispatch_batch', id, {
       status,
@@ -70,7 +71,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     await outboxEvent('BATCH_RECEIVED', 'dispatch_batch', id, updatedBatchRows[0]);
     return NextResponse.json({ batch: updatedBatchRows[0] });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'batches/[id]/receive');
   }
 }

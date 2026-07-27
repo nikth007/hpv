@@ -4,6 +4,7 @@ import { Download, FileSpreadsheet, Printer, Save, Search, Upload } from 'lucide
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 import type { SessionUser } from '@/lib/types';
 
 type ImportSummary = {
@@ -177,7 +178,7 @@ export default function RegisterPage() {
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
 
   useEffect(() => {
-    fetch('/api/auth/me').then((r) => r.json()).then((data) => setUser(data.user));
+    fetchJson('/api/auth/me').then((r) => r.data || {}).then((data) => setUser(data.user));
   }, []);
 
   function set(key: string, value: any) {
@@ -186,14 +187,9 @@ export default function RegisterPage() {
 
   async function search() {
     setMessage(null);
-    const res = await fetch('/api/patients/search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form)
-    });
-    const data = await res.json();
-    setMatches(data.matches || []);
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Search failed' });
+    const { ok, data, error } = await postJson('/api/patients/search', form);
+    setMatches(data?.matches || []);
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage(data.matches?.length ? { type: 'error', text: 'Existing or possible duplicate patient found.' } : { type: 'success', text: 'No matching patient found.' });
   }
 
@@ -201,30 +197,25 @@ export default function RegisterPage() {
     e.preventDefault();
     setSaving(true);
     setMessage(null);
-    const res = await fetch('/api/patients', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form)
-    });
-    const data = await res.json();
-    setSaving(false);
-    if (!res.ok) {
-      setMatches(data.matches || (data.duplicate ? [data.duplicate] : []));
-      return setMessage({ type: 'error', text: data.error || 'Registration failed' });
+    // setSaving(false) must run on every path, including a dropped connection --
+    // otherwise the button stays on "Saving..." and the coordinator cannot retry.
+    try {
+      const { ok, data, error } = await postJson('/api/patients', form);
+      if (!ok) {
+        setMatches(data?.matches || (data?.duplicate ? [data.duplicate] : []));
+        return setMessage({ type: 'error', text: error });
+      }
+      setMatches([data.patient]);
+      setMessage({ type: 'success', text: `Patient registered: ${data.patient.patientCode}` });
+    } finally {
+      setSaving(false);
     }
-    setMatches([data.patient]);
-    setMessage({ type: 'success', text: `Patient registered: ${data.patient.patientCode}` });
   }
 
   async function collectSample(patientId: string) {
     setMessage(null);
-    const res = await fetch('/api/samples', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patientId, collectionMode: 'PROVIDER_COLLECTED' })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not create sample' });
+    const { ok, data, error } = await postJson('/api/samples', { patientId, collectionMode: 'PROVIDER_COLLECTED' });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({
       type: 'success',
       text: `Sample created: ${data.sample.sampleId}`,
@@ -252,17 +243,12 @@ export default function RegisterPage() {
     setMessage(null);
     try {
       const patients = await parsePatientFile(file);
-      const res = await fetch('/api/patients/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ patients })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      const { ok, data, error } = await postJson('/api/patients/import', { patients }, { timeoutMs: 120000 } as any);
+      if (!ok) throw new Error(error || 'The patient list could not be uploaded.');
       setImportSummary(data);
       setMessage({ type: data.created ? 'success' : 'error', text: `Upload finished. ${data.created} patient records saved.` });
     } catch (error: any) {
-      setMessage({ type: 'error', text: error.message || 'Upload failed' });
+      setMessage({ type: 'error', text: error.message || 'The patient list could not be uploaded.' });
     } finally {
       setImporting(false);
     }

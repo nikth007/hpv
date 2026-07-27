@@ -3,6 +3,7 @@ import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser }
 import { batchCode, patientCode } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
 import { isIstToday } from './time';
+import { AppError } from './api-error';
 
 export const demoCenters: Center[] = [
   { id: 'center-hub-iog', code: 'IOG-EGMORE', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
@@ -214,8 +215,8 @@ export function createPatient(input: any, user: SessionUser) {
 
 export function createSample(input: any, user: SessionUser) {
   const patient = store.__hpvPatients!.find((p) => p.id === input.patientId);
-  if (!patient) throw new Error('Patient not found');
-  if (user.role === 'spoke' && patient.centerId !== user.centerId) throw new Error('Patient is outside your center.');
+  if (!patient) throw new AppError('That patient could not be found.', 404);
+  if (user.role === 'spoke' && patient.centerId !== user.centerId) throw new AppError('This patient belongs to another centre, so you cannot collect their sample.', 403);
   const center = getCenter(user.centerId || patient.centerId);
   const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
   const prefix = `HPV-${center?.code || 'HPV'}-${today}-`;
@@ -269,7 +270,7 @@ export function createBatch(input: any, user: SessionUser) {
   const hub = demoCenters.find((c) => c.centerType === 'hub')!;
   const sampleIds = input.sampleIds as string[];
   const samples = store.__hpvSamples!.filter((s) => sampleIds.includes(s.id) && s.status === 'COLLECTED' && (user.role !== 'spoke' || s.centerId === user.centerId));
-  if (!samples.length) throw new Error('No eligible collected samples selected');
+  if (!samples.length) throw new AppError('None of the selected samples are still waiting for dispatch. Refresh the list and try again.');
   const batch: Batch = {
     id: randomUUID(),
     batchId: batchCode(center?.code),
@@ -303,8 +304,8 @@ export function listBatches(user: SessionUser, options: { receivePending?: boole
 
 export function receiveBatch(id: string, input: { missingSampleIds?: string[]; damagedSampleIds?: string[] } = {}) {
   const batch = store.__hpvBatches!.find((b) => b.id === id);
-  if (!batch) throw new Error('Batch not found');
-  if (batch.status !== 'DISPATCHED') throw new Error('This batch has already been received.');
+  if (!batch) throw new AppError('That dispatch batch could not be found.', 404);
+  if (batch.status !== 'DISPATCHED') throw new AppError('This batch has already been received.', 409);
   const missing = new Set(input.missingSampleIds || []);
   const damaged = new Set(input.damagedSampleIds || []);
   const links = store.__hpvBatchSamples!.filter((bs) => bs.batchId === id);
@@ -334,8 +335,8 @@ export function receiveBatch(id: string, input: { missingSampleIds?: string[]; d
 
 export function createResult(input: any, user: SessionUser) {
   const sample = store.__hpvSamples!.find((s) => s.id === input.sampleId || s.sampleId === input.sampleId);
-  if (!sample) throw new Error('Sample not found');
-  if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) throw new Error('Sample has not been received at hub.');
+  if (!sample) throw new AppError('That sample barcode could not be found.', 404);
+  if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) throw new AppError('This sample has not been received at the hub yet, so a result cannot be entered.');
   const patient = store.__hpvPatients!.find((p) => p.id === sample.patientId);
   sample.status = isPositive(input.result) ? 'REFERRED' : 'REPORTED';
   const result: LabResult = {
@@ -382,7 +383,7 @@ export function listReferrals(user?: SessionUser) {
 
 export function updateReferral(id: string, input: any) {
   const referral = store.__hpvReferrals!.find((r) => r.id === id);
-  if (!referral) throw new Error('Referral not found');
+  if (!referral) throw new AppError('That referral could not be found.', 404);
   referral.followUpStatus = input.followUpStatus || referral.followUpStatus;
   referral.followUpDate = input.followUpDate || referral.followUpDate;
   referral.notes = input.notes ?? referral.notes;

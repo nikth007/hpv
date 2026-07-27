@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 
 function statusLabel(value?: string) {
   return value ? value.replaceAll('_', ' ') : '-';
@@ -46,8 +47,8 @@ function SamplesView() {
     if (nextTodayOnly) params.set('today', 'true');
     if (nextResultedOnly) params.set('resulted', 'true');
     const [patientRes, sampleRes] = await Promise.all([
-      fetch(`/api/patients?q=${encodeURIComponent(nextQuery)}`).then((r) => r.json()),
-      fetch(`/api/samples?${params.toString()}`).then((r) => r.json())
+      fetchJson(`/api/patients?q=${encodeURIComponent(nextQuery)}`).then((r) => r.data || {}),
+      fetchJson(`/api/samples?${params.toString()}`).then((r) => r.data || {})
     ]);
     setPatients(patientRes.patients || []);
     setSamples(sampleRes.samples || []);
@@ -58,13 +59,8 @@ function SamplesView() {
 
   async function create() {
     setMessage(null);
-    const res = await fetch('/api/samples', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patientId, collectionMode })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not create sample' });
+    const { ok, data, error } = await postJson('/api/samples', { patientId, collectionMode });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: `Sample created: ${data.sample.sampleId}`, sample: data.sample });
     setPatientId('');
     await load();

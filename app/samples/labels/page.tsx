@@ -3,6 +3,7 @@
 import { Printer, RefreshCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson } from '@/lib/fetch-json';
 
 export default function BulkLabelsPage() {
   const [samples, setSamples] = useState<any[]>([]);
@@ -11,8 +12,8 @@ export default function BulkLabelsPage() {
     const params = new URLSearchParams(window.location.search);
     const ids = params.get('ids');
     const url = ids ? `/api/samples?ids=${encodeURIComponent(ids)}` : '/api/samples?status=COLLECTED&today=true';
-    const data = await fetch(url).then((r) => r.json());
-    setSamples(data.samples || []);
+    const { data } = await fetchJson(url);
+    setSamples(data?.samples || []);
   }
 
   useEffect(() => { load(); }, []);

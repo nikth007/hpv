@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -31,7 +32,7 @@ function patientSelect() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'register')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'register')) return NextResponse.json({ error: 'Your role cannot register patients. Ask a spoke coordinator to register this patient.' }, { status: 403 });
     const body = patientSchema.parse(await request.json());
 
     if (isDemoMode) {
@@ -101,8 +102,8 @@ export async function POST(request: Request) {
       abhaStoredAsHash: Boolean(abhaHash)
     });
     return NextResponse.json({ patient: rows[0] }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not create patient' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'patients');
   }
 }
 
@@ -125,7 +126,7 @@ export async function GET(request: Request) {
     }
     const patients = await query<any>(`${patientSelect()} ${where} ORDER BY p.created_at DESC LIMIT 50`, params);
     return NextResponse.json({ patients });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'patients');
   }
 }

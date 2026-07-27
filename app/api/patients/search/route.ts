@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
       textQueryProvided: Boolean(q)
     });
     return NextResponse.json({ matches });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'patients/search');
   }
 }

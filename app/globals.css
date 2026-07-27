@@ -293,6 +293,20 @@ button { cursor: pointer; }
 .today-action { display: flex; justify-content: flex-end; }
 .today-action .btn { min-height: 44px; white-space: nowrap; }
 
+.offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius);
+  background: #fffaeb;
+  border: 1px solid #fec84b;
+  color: var(--amber);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .mobile-bar { display: none; }
 
 @media (max-width: 960px) {

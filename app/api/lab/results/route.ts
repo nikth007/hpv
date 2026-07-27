@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog, outboxEvent } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -12,7 +13,7 @@ function isPositive(result: string) {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Only lab users can report results.' }, { status: 403 });
     const body = resultSchema.parse(await request.json());
     if (isDemoMode) return NextResponse.json({ result: createResult(body, user) }, { status: 201 });
 
@@ -23,10 +24,10 @@ export async function POST(request: Request) {
        LIMIT 1`,
       [body.sampleId]
     );
-    if (!sampleRows.length) return NextResponse.json({ error: 'Sample not found' }, { status: 404 });
+    if (!sampleRows.length) return NextResponse.json({ error: 'That sample barcode could not be found.' }, { status: 404 });
     const sample = sampleRows[0];
     if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) {
-      return NextResponse.json({ error: 'Sample must be received at hub before result entry' }, { status: 400 });
+      return NextResponse.json({ error: 'This sample has not been received at the hub yet, so a result cannot be entered.' }, { status: 400 });
     }
 
     const resultRows = await query<any>(
@@ -66,8 +67,8 @@ export async function POST(request: Request) {
     await auditLog(user, 'RESULT_REPORTED', 'lab_result', result.id, { sampleId: sample.id, result: body.result });
     await outboxEvent('RESULT_REPORTED', 'sample', sample.id, { ...result, sampleCode: sample.sample_id });
     return NextResponse.json({ result }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'lab/results');
   }
 }
 
@@ -111,7 +112,7 @@ export async function GET(request: Request) {
       params
     );
     return NextResponse.json({ results });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'lab/results');
   }
 }

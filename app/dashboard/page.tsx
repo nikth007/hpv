@@ -4,6 +4,7 @@ import { ClipboardList, FlaskConical, PackageCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson } from '@/lib/fetch-json';
 import SpokeTodayCard from '@/components/SpokeTodayCard';
 import StatCard from '@/components/StatCard';
 import type { SessionUser } from '@/lib/types';
@@ -19,8 +20,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/dashboard').then((r) => r.json()),
-      fetch('/api/auth/me').then((r) => r.json())
+      fetchJson('/api/dashboard').then((r) => r.data || {}),
+      fetchJson('/api/auth/me').then((r) => r.data || {})
     ]).then(([dashboard, me]) => {
       if (dashboard.error) setError(dashboard.error);
       else setData(dashboard);

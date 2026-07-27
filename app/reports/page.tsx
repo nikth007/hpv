@@ -3,6 +3,7 @@
 import { Download, RefreshCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson } from '@/lib/fetch-json';
 import StatCard from '@/components/StatCard';
 
 const resultLabels: Record<string, string> = {
@@ -25,9 +26,9 @@ export default function ReportsPage() {
     if (q) resultParams.set('q', q);
     if (resultFilter) resultParams.set('result', resultFilter);
     const [resultRes, referralRes, dashboardRes] = await Promise.all([
-      fetch(`/api/lab/results?${resultParams.toString()}`).then((r) => r.json()),
-      fetch('/api/referrals').then((r) => r.json()),
-      fetch('/api/dashboard').then((r) => r.json())
+      fetchJson(`/api/lab/results?${resultParams.toString()}`).then((r) => r.data || {}),
+      fetchJson('/api/referrals').then((r) => r.data || {}),
+      fetchJson('/api/dashboard').then((r) => r.data || {})
     ]);
     setResults(resultRes.results || []);
     setReferrals(referralRes.referrals || []);

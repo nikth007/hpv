@@ -3,6 +3,7 @@
 import { ClipboardList, Printer, RefreshCcw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 
 function statusLabel(value?: string) {
   return value ? value.replaceAll('_', ' ') : '-';
@@ -23,8 +24,8 @@ export default function BatchesPage() {
     if (q) sampleParams.set('q', q);
     if (todayOnly) sampleParams.set('today', 'true');
     const [sampleRes, batchRes] = await Promise.all([
-      fetch(`/api/samples?${sampleParams.toString()}`).then((r) => r.json()),
-      fetch('/api/batches').then((r) => r.json())
+      fetchJson(`/api/samples?${sampleParams.toString()}`).then((r) => r.data || {}),
+      fetchJson('/api/batches').then((r) => r.data || {})
     ]);
     setSamples(sampleRes.samples || []);
     setBatches(batchRes.batches || []);
@@ -48,13 +49,8 @@ export default function BatchesPage() {
 
   async function createBatch() {
     setMessage(null);
-    const res = await fetch('/api/batches', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sampleIds: selected, courierName })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Batch failed' });
+    const { ok, data, error } = await postJson('/api/batches', { sampleIds: selected, courierName });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: `Batch dispatched: ${data.batch.batchId}` });
     setActiveBatch(data.batch);
     setSelected([]);

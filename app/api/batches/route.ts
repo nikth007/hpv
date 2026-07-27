@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog, outboxEvent } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -46,19 +47,19 @@ function batchSelect() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'batch')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'batch')) return NextResponse.json({ error: 'Your role cannot create dispatch batches.' }, { status: 403 });
     const body = batchSchema.parse(await request.json());
     if (isDemoMode) return NextResponse.json({ batch: createBatch(body, user) }, { status: 201 });
 
     const hubRows = await query<any>(`SELECT id FROM centers WHERE center_type = 'hub' AND active = TRUE ORDER BY created_at LIMIT 1`);
     const hubId = hubRows[0]?.id;
-    if (!hubId) return NextResponse.json({ error: 'Hub center is not configured' }, { status: 400 });
+    if (!hubId) return NextResponse.json({ error: 'No hub centre is set up yet. Ask your administrator to add the IOG hub.' }, { status: 400 });
 
     const eligible = await query<any>(
       `SELECT id FROM samples WHERE id = ANY($1::uuid[]) AND status = 'COLLECTED' AND center_id = $2`,
       [body.sampleIds, user.centerId]
     );
-    if (!eligible.length) return NextResponse.json({ error: 'No eligible collected samples selected' }, { status: 400 });
+    if (!eligible.length) return NextResponse.json({ error: 'None of the selected samples are still waiting for dispatch. Refresh the list and try again.' }, { status: 400 });
 
     const batchRows = await query<any>(
       `INSERT INTO dispatch_batches(batch_id, source_center_id, hub_center_id, status, sample_count, courier_name, dispatched_by)
@@ -81,8 +82,8 @@ export async function POST(request: Request) {
     await auditLog(user, 'BATCH_DISPATCHED', 'dispatch_batch', batchId, { batchId: batch.batchId, sampleCount: eligible.length });
     await outboxEvent('BATCH_DISPATCHED', 'dispatch_batch', batchId, batch);
     return NextResponse.json({ batch }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not create batch' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'batches');
   }
 }
 
@@ -120,7 +121,7 @@ export async function GET(request: Request) {
       params
     );
     return NextResponse.json({ batches });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'batches');
   }
 }
