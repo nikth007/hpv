@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ClipboardList, FlaskConical, Home, LogOut, PackageCheck, Printer, Settings, UserPlus, UsersRound } from 'lucide-react';
+import { BarChart3, ClipboardList, FlaskConical, Home, LogOut, Menu, PackageCheck, Printer, Settings, UserPlus, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Role, SessionUser } from '@/lib/types';
 
@@ -38,6 +38,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
     fetch('/api/auth/me').then((r) => r.json()).then((data) => {
@@ -45,6 +46,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       setUser(data.user);
     });
   }, [pathname, router]);
+
+  // Navigating on a phone should close the menu and return to the page content.
+  useEffect(() => { setNavOpen(false); }, [pathname]);
 
   const visibleNav = useMemo(() => nav.filter((item) => user?.role && item.roles.includes(user.role)), [user?.role]);
 
@@ -57,8 +61,28 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {/* Phone-only bar: the sidebar is collapsed below 960px so the page content
+          starts at the top of the screen instead of below a nine-item nav list. */}
+      <div className="mobile-bar no-print">
         <div className="brand">
+          <div className="logo">HPV</div>
+          <div>
+            <h1>Screening Backbone</h1>
+            <p>{user?.centerName || 'IOG hub and spokes'}</p>
+          </div>
+        </div>
+        <button
+          className="btn secondary icon-btn"
+          onClick={() => setNavOpen((open) => !open)}
+          aria-expanded={navOpen}
+          aria-controls="app-nav"
+          aria-label={navOpen ? 'Close menu' : 'Open menu'}
+        >
+          {navOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+        </button>
+      </div>
+      <aside id="app-nav" className={`sidebar${navOpen ? ' open' : ''}`}>
+        <div className="brand desktop-only">
           <div className="logo">HPV</div>
           <div>
             <h1>Screening Backbone</h1>
