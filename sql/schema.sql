@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS samples (
   status TEXT NOT NULL CHECK (status IN ('COLLECTED','DISPATCHED','RECEIVED_AT_HUB','IN_PROCESS','REPORTED','REFERRED')) DEFAULT 'COLLECTED',
   condition_status TEXT NOT NULL CHECK (condition_status IN ('OK','MISSING','DAMAGED')) DEFAULT 'OK',
   condition_notes TEXT,
+  -- Phase-2 clinical detail; optional at collection time. See migration 003.
+  clinical_indication TEXT,
+  referring_clinician TEXT,
+  previous_test_history TEXT,
+  clinical_details_updated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
