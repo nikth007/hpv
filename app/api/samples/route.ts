@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AppError, errorResponse } from '@/lib/api-error';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createSample, listSamples } from '@/lib/mock-store';
@@ -68,6 +68,7 @@ export async function POST(request: Request) {
 
     const sampleId = rows[0].id;
     const sampleRows = await query<any>(`${sampleSelect()} WHERE s.id = $1`, [sampleId]);
+    await recordStatusChange(user, sampleId, null, 'COLLECTED', `Collected at ${user.centerName || 'spoke'}`);
     await auditLog(user, 'SAMPLE_CREATED', 'sample', sampleId, { sampleId: sampleRows[0].sampleId, patientId: body.patientId });
     await outboxEvent('SAMPLE_COLLECTED', 'sample', sampleId, sampleRows[0]);
     return NextResponse.json({ sample: sampleRows[0] }, { status: 201 });

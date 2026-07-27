@@ -1,6 +1,6 @@
 'use client';
 
-import { Printer, RefreshCcw, TestTube2 } from 'lucide-react';
+import { History, Printer, RefreshCcw, TestTube2 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
@@ -171,7 +171,7 @@ function SamplesView() {
         </div>
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th></th><th>Sample</th><th>Patient</th><th>Center</th><th>Status</th><th>Result</th><th>Label</th></tr></thead>
+            <thead><tr><th></th><th>Sample</th><th>Patient</th><th>Center</th><th>Status</th><th>Result</th><th>Label</th><th>Trail</th></tr></thead>
             <tbody>
               {samples.map((s) => (
                 <tr key={s.id}>
@@ -186,9 +186,10 @@ function SamplesView() {
                       : <span className="mini">Awaiting</span>}
                   </td>
                   <td><Link className="btn secondary" href={`/samples/${s.id}/label`}><Printer size={16} aria-hidden="true" />Print</Link></td>
+                  <td><Link className="btn secondary" href={`/samples/${s.id}/history`}><History size={16} aria-hidden="true" />Trail</Link></td>
                 </tr>
               ))}
-              {!samples.length && <tr><td colSpan={7} className="mini">No samples found.</td></tr>}
+              {!samples.length && <tr><td colSpan={8} className="mini">No samples found.</td></tr>}
             </tbody>
           </table>
         </div>

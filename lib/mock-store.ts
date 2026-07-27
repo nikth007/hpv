@@ -30,6 +30,17 @@ type InternalPatient = Patient & {
   abhaHash?: string | null;
 };
 
+type StatusLogEntry = {
+  id: string;
+  sampleId: string;
+  fromStatus: string | null;
+  toStatus: string;
+  performedBy?: string;
+  performedByRole?: string;
+  performedAt: string;
+  notes?: string;
+};
+
 type BatchSample = {
   batchId: string;
   sampleId: string;
@@ -44,6 +55,7 @@ const store = globalThis as typeof globalThis & {
   __hpvResults?: LabResult[];
   __hpvReferrals?: Referral[];
   __hpvSequences?: Record<string, number>;
+  __hpvStatusLog?: StatusLogEntry[];
 };
 
 store.__hpvPatients ??= [];
@@ -53,6 +65,30 @@ store.__hpvBatchSamples ??= [];
 store.__hpvResults ??= [];
 store.__hpvReferrals ??= [];
 store.__hpvSequences ??= {};
+store.__hpvStatusLog ??= [];
+
+// Demo-mode mirror of sample_status_log. Insert-only, like the table.
+function logStatus(user: SessionUser | null, sampleId: string, fromStatus: string | null, toStatus: string, notes?: string) {
+  store.__hpvStatusLog!.push({
+    id: randomUUID(),
+    sampleId,
+    fromStatus,
+    toStatus,
+    performedBy: user?.fullName,
+    performedByRole: user?.role,
+    performedAt: new Date().toISOString(),
+    notes
+  });
+}
+
+export function sampleHistory(user: SessionUser, id: string) {
+  const sample = visibleSamples(user).find((s) => s.id === id || s.sampleId === id);
+  if (!sample) return null;
+  return {
+    sample,
+    history: store.__hpvStatusLog!.filter((entry) => entry.sampleId === sample.id)
+  };
+}
 
 function demoSequence(kind: 'sample' | 'patient' | 'batch', centerId?: string | null) {
   const key = `${scopeFor(kind, centerId)}|${istDateCode()}`;
@@ -240,6 +276,7 @@ export function createSample(input: any, user: SessionUser) {
     conditionStatus: 'OK'
   };
   store.__hpvSamples!.push(sample);
+  logStatus(user, sample.id, null, 'COLLECTED', `Collected at ${center?.name || 'spoke'}`);
   return sample;
 }
 
@@ -290,6 +327,7 @@ export function createBatch(input: any, user: SessionUser) {
   };
   store.__hpvBatches!.push(batch);
   for (const s of samples) {
+    logStatus(user, s.id, s.status, 'DISPATCHED', `Dispatched to hub${input.courierName ? ` via ${input.courierName}` : ''}`);
     s.status = 'DISPATCHED';
     store.__hpvBatchSamples!.push({ batchId: batch.id, sampleId: s.id, receiveStatus: 'PENDING' });
   }
@@ -307,7 +345,7 @@ export function listBatches(user: SessionUser, options: { receivePending?: boole
   }));
 }
 
-export function receiveBatch(id: string, input: { missingSampleIds?: string[]; damagedSampleIds?: string[] } = {}) {
+export function receiveBatch(id: string, input: { missingSampleIds?: string[]; damagedSampleIds?: string[] } = {}, user: SessionUser | null = null) {
   const batch = store.__hpvBatches!.find((b) => b.id === id);
   if (!batch) throw new AppError('That dispatch batch could not be found.', 404);
   if (batch.status !== 'DISPATCHED') throw new AppError('This batch has already been received.', 409);
@@ -321,15 +359,18 @@ export function receiveBatch(id: string, input: { missingSampleIds?: string[]; d
     if (missing.has(sample.id)) {
       link.receiveStatus = 'MISSING';
       sample.conditionStatus = 'MISSING';
+      logStatus(user, sample.id, sample.status, 'MISSING_AT_HUB', 'Listed on the manifest but not physically present at hub receipt');
       continue;
     }
     if (damaged.has(sample.id)) {
       link.receiveStatus = 'DAMAGED';
       sample.conditionStatus = 'DAMAGED';
+      logStatus(user, sample.id, sample.status, 'RECEIVED_AT_HUB', 'Received at hub but marked damaged');
       sample.status = 'RECEIVED_AT_HUB';
       continue;
     }
     link.receiveStatus = 'RECEIVED';
+    logStatus(user, sample.id, sample.status, 'RECEIVED_AT_HUB', 'Received at hub in good condition');
     sample.status = 'RECEIVED_AT_HUB';
     sample.conditionStatus = 'OK';
   }
@@ -343,7 +384,9 @@ export function createResult(input: any, user: SessionUser) {
   if (!sample) throw new AppError('That sample barcode could not be found.', 404);
   if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) throw new AppError('This sample has not been received at the hub yet, so a result cannot be entered.');
   const patient = store.__hpvPatients!.find((p) => p.id === sample.patientId);
-  sample.status = isPositive(input.result) ? 'REFERRED' : 'REPORTED';
+  const nextStatus = isPositive(input.result) ? 'REFERRED' : 'REPORTED';
+  logStatus(user, sample.id, sample.status, nextStatus, `Result reported: ${input.result}`);
+  sample.status = nextStatus;
   const result: LabResult = {
     id: randomUUID(),
     sampleId: sample.id,

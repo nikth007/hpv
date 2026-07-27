@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api-error';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { receiveBatch } from '@/lib/mock-store';
@@ -12,7 +12,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!roleCan(user, 'receive')) return NextResponse.json({ error: 'Only hub users can receive batches' }, { status: 403 });
     const { id } = await params;
     const body = receiveBatchSchema.parse(await request.json().catch(() => ({})));
-    if (isDemoMode) return NextResponse.json({ batch: receiveBatch(id, body) });
+    if (isDemoMode) return NextResponse.json({ batch: receiveBatch(id, body, user) });
 
     const batchRows = await query<any>(
       `SELECT id, status FROM dispatch_batches WHERE id = $1 LIMIT 1`,
@@ -53,6 +53,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         await query(`UPDATE samples SET status = 'RECEIVED_AT_HUB', condition_status = 'OK', updated_at = now() WHERE id = $1 AND status = 'DISPATCHED'`, [sampleId]);
       }
     }
+
+    const allIds = links.map((link) => link.sampleId);
+    const missingIds = allIds.filter((sampleId) => missing.has(sampleId));
+    const damagedIds = allIds.filter((sampleId) => !missing.has(sampleId) && damaged.has(sampleId));
+    const receivedIds = allIds.filter((sampleId) => !missing.has(sampleId) && !damaged.has(sampleId));
+
+    await recordStatusChange(user, receivedIds, 'DISPATCHED', 'RECEIVED_AT_HUB', 'Received at hub in good condition');
+    await recordStatusChange(user, damagedIds, 'DISPATCHED', 'RECEIVED_AT_HUB', 'Received at hub but marked damaged');
+    // A missing sample keeps status DISPATCHED for now, so MISSING_AT_HUB is a
+    // log-only marker recording that it was not present when the batch was
+    // opened. to_status is free text precisely so the trail can say this.
+    await recordStatusChange(user, missingIds, 'DISPATCHED', 'MISSING_AT_HUB', 'Listed on the manifest but not physically present at hub receipt');
 
     const status = body.missingSampleIds.length || body.damagedSampleIds.length ? 'PARTIALLY_RECEIVED' : 'RECEIVED';
     const updatedBatchRows = await query<any>(

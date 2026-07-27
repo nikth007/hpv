@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api-error';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createResult, listResults } from '@/lib/mock-store';
@@ -47,7 +47,9 @@ export async function POST(request: Request) {
       [sample.id, body.result, body.remarks || null, user.id]
     );
     const result = resultRows[0];
-    await query(`UPDATE samples SET status = $1, updated_at = now() WHERE id = $2`, [isPositive(body.result) ? 'REFERRED' : 'REPORTED', sample.id]);
+    const nextStatus = isPositive(body.result) ? 'REFERRED' : 'REPORTED';
+    await query(`UPDATE samples SET status = $1, updated_at = now() WHERE id = $2`, [nextStatus, sample.id]);
+    await recordStatusChange(user, sample.id, sample.status, nextStatus, `Result reported: ${body.result}`);
 
     if (isPositive(body.result)) {
       const existing = await query<any>(`SELECT id FROM referrals WHERE sample_id = $1 LIMIT 1`, [sample.id]);

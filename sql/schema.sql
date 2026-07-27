@@ -183,6 +183,19 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events(status);
 CREATE INDEX IF NOT EXISTS idx_outbox_events_event_type ON outbox_events(event_type);
 
+-- Immutable per-sample status transition log. See
+-- sql/migrations/002_sample_status_log.sql for the immutability rules.
+CREATE TABLE IF NOT EXISTS sample_status_log (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sample_id UUID NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  performed_by_user_id UUID REFERENCES users(id),
+  performed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sample_status_log_sample_id ON sample_status_log(sample_id, performed_at);
+
 -- Daily per-centre counters for sample, patient and batch IDs. See
 -- sql/migrations/001_id_sequences_and_short_codes.sql.
 CREATE TABLE IF NOT EXISTS id_sequences (

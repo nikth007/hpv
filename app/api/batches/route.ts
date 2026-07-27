@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse } from '@/lib/api-error';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createBatch, listBatches } from '@/lib/mock-store';
@@ -72,7 +72,9 @@ export async function POST(request: Request) {
     for (const row of eligible) {
       await query(`INSERT INTO dispatch_batch_samples(dispatch_batch_id, sample_id) VALUES($1,$2)`, [batchId, row.id]);
     }
-    await query(`UPDATE samples SET status = 'DISPATCHED', updated_at = now() WHERE id = ANY($1::uuid[])`, [eligible.map((row) => row.id)]);
+    const dispatchedIds = eligible.map((row) => row.id);
+    await query(`UPDATE samples SET status = 'DISPATCHED', updated_at = now() WHERE id = ANY($1::uuid[])`, [dispatchedIds]);
+    await recordStatusChange(user, dispatchedIds, 'COLLECTED', 'DISPATCHED', `Dispatched to hub${body.courierName ? ` via ${body.courierName}` : ''}`);
 
     const batch = (await query<any>(
       `${batchSelect()} WHERE b.id = $1

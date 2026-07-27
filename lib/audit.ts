@@ -16,6 +16,28 @@ export async function auditLog(
   );
 }
 
+// Brief section 4.3: every status transition for every sample is recorded.
+// Insert-only -- the table carries DO INSTEAD NOTHING rules against UPDATE and
+// DELETE, so history cannot be rewritten.
+export async function recordStatusChange(
+  user: SessionUser | null,
+  sampleIds: string | string[],
+  fromStatus: string | null,
+  toStatus: string,
+  notes?: string | null
+) {
+  if (!isDatabaseEnabled) return;
+  const ids = (Array.isArray(sampleIds) ? sampleIds : [sampleIds]).filter((id) => isUuid(id));
+  if (!ids.length) return;
+  // One statement for the whole batch: dispatch and receipt move 40+ samples at
+  // a time and must not become 40 round trips.
+  await query(
+    `INSERT INTO sample_status_log(sample_id, from_status, to_status, performed_by_user_id, notes)
+     SELECT id, $2, $3, $4, $5 FROM unnest($1::uuid[]) AS id`,
+    [ids, fromStatus, toStatus, user?.id ?? null, notes ?? null]
+  );
+}
+
 export async function outboxEvent(
   eventType: string,
   aggregateType: string,
