@@ -224,7 +224,9 @@ button { cursor: pointer; }
 .toast.success { background: #ecfdf3; border-color: #abefc6; color: var(--green); }
 
 .label-sheet {
-  width: 360px;
+  /* Fixed 360px overflowed a 390px phone and clipped the barcode. */
+  width: min(360px, 100%);
+  max-width: 100%;
   background: white;
   border: 1px solid #101828;
   padding: 14px;
@@ -237,8 +239,10 @@ button { cursor: pointer; }
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 12px;
 }
+.label-sheet svg { max-width: 100%; height: auto; }
 .barcode {
   min-height: 72px;
+  overflow-wrap: anywhere;
   display: grid;
   place-items: center;
   border: 1px solid #101828;
@@ -370,3 +374,9 @@ button { cursor: pointer; }
 .table tfoot td { border-top: 2px solid var(--line); background: #f9fafb; }
 .row-stale td { background: #fffaeb !important; }
 .row-stale td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+
+/* Fast registration: large targets, single column, thumb-reachable action */
+.quick-form { max-width: 520px; }
+.quick-form .input { min-height: 52px; font-size: 17px; }
+.quick-form .field label { font-size: 14px; }
+.btn-lg { min-height: 56px; font-size: 17px; }

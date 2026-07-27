@@ -601,3 +601,70 @@ export function demoReport(tab: string, range: { from: string; to: string }, cen
   });
   return { rows, breaches };
 }
+
+// Demo-mode equivalent of POST /api/patients/quick.
+export function quickRegister(input: any, user: SessionUser) {
+  const aadhaar = normalizeAadhaar(input.aadhaar);
+  const abha = normalizeAbha(input.abhaNumber);
+  const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
+  const existing = store.__hpvPatients!.find((p) => aadhaarHash && p.aadhaarHash === aadhaarHash);
+  if (existing) {
+    const last = store.__hpvSamples!.filter((s) => s.patientId === existing.id).slice(-1)[0];
+    return {
+      duplicate: {
+        patientCode: existing.patientCode,
+        fullName: existing.centerId === user.centerId ? existing.fullName : undefined,
+        centerName: existing.centerName,
+        sameCenter: existing.centerId === user.centerId,
+        lastSampleId: last?.sampleId,
+        lastCollectionDate: last?.collectionDate
+      }
+    };
+  }
+
+  const center = getCenter(user.centerId);
+  const patient: InternalPatient = {
+    id: randomUUID(),
+    patientCode: patientCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('patient', user.centerId)),
+    fullName: input.fullName,
+    ageYears: Number(input.ageYears),
+    gender: 'female',
+    mobile: input.mobile,
+    aadhaarLast4: aadhaar ? aadhaar.slice(-4) : undefined,
+    abhaNumber: abha ? maskAbha(abha) || undefined : undefined,
+    aadhaarHash,
+    abhaHash: abha ? hashIdentifier(abha) : null,
+    centerId: user.centerId || undefined,
+    centerName: center?.name,
+    createdAt: new Date().toISOString()
+  };
+  store.__hpvPatients!.push(patient);
+
+  const sample: Sample = {
+    id: randomUUID(),
+    sampleId: formatSampleId(shortCodeFor(center?.code, center?.shortCode), demoSequence('sample', center?.id)),
+    patientId: patient.id,
+    patientName: patient.fullName,
+    aadhaarLast4: patient.aadhaarLast4,
+    centerId: center?.id || 'unknown',
+    centerName: center?.name,
+    collectionMode: input.collectionMode || 'PROVIDER_COLLECTED',
+    collectionDate: new Date().toISOString(),
+    status: 'COLLECTED',
+    conditionStatus: 'OK'
+  };
+  store.__hpvSamples!.push(sample);
+  logStatus(user, sample.id, null, 'COLLECTED', `Collected at ${center?.name || 'spoke'}`);
+
+  return { patient: patientPublic(patient), sample };
+}
+
+export function updateClinicalDetails(user: SessionUser, id: string, input: any) {
+  const sample = visibleSamples(user).find((s) => s.id === id || s.sampleId === id) as any;
+  if (!sample) return null;
+  if (input.clinicalIndication !== undefined) sample.clinicalIndication = input.clinicalIndication;
+  if (input.referringClinician !== undefined) sample.referringClinician = input.referringClinician;
+  if (input.previousTestHistory !== undefined) sample.previousTestHistory = input.previousTestHistory;
+  sample.clinicalDetailsUpdatedAt = new Date().toISOString();
+  return sample;
+}

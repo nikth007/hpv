@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ClipboardList, FlaskConical, Home, LogOut, Menu, PackageCheck, Printer, Settings, UserPlus, UsersRound, X } from 'lucide-react';
+import { BarChart3, ClipboardList, FlaskConical, Home, LogOut, Menu, PackageCheck, Printer, Search, Settings, UserPlus, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Role, SessionUser } from '@/lib/types';
 import { fetchJson } from '@/lib/fetch-json';
@@ -18,7 +18,8 @@ type NavItem = {
 
 const nav: NavItem[] = [
   { label: 'Dashboard', href: '/dashboard', roles: ['admin', 'hub', 'lab', 'spoke'], icon: Home },
-  { label: 'Register / Find', href: '/register', roles: ['admin', 'hub', 'spoke'], icon: UserPlus },
+  { label: 'Register', href: '/register/quick', roles: ['admin', 'hub', 'spoke'], icon: UserPlus },
+  { label: 'Search / Full form', href: '/register', roles: ['admin', 'hub', 'spoke'], icon: Search },
   { label: 'Samples', href: '/samples', roles: ['admin', 'hub', 'lab', 'spoke'], icon: Printer },
   { label: 'Dispatch', href: '/batches', roles: ['admin', 'hub', 'spoke'], icon: ClipboardList },
   { label: 'Hub Receive', href: '/hub', roles: ['admin', 'hub'], icon: PackageCheck },

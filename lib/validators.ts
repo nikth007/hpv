@@ -75,6 +75,31 @@ export const sampleSchema = z.object({
   collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED')
 });
 
+// Phase 1 of the two-phase flow (brief section 3.2): the four things needed to
+// label a vial and move the queue. Everything else waits.
+export const quickRegisterSchema = z.object({
+  aadhaar: z.preprocess(
+    (value) => String(value ?? '').replace(/\D/g, ''),
+    z.string().regex(/^\d{12}$/, 'Aadhaar number must be 12 digits')
+  ),
+  fullName: requiredText('Patient name is required').pipe(z.string().min(2, 'Patient name is required')),
+  ageYears: z.coerce.number({ error: 'Age is required' }).int().min(15, 'Age must be 15 or more').max(120, 'Age must be 120 or less'),
+  mobile: z.preprocess(
+    (value) => String(value ?? '').replace(/\D/g, ''),
+    z.string().regex(/^\d{10}$/, 'Mobile number must be 10 digits')
+  ),
+  abhaNumber: optionalText,
+  collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED'),
+  consent: z.coerce.boolean().default(true)
+});
+
+// Phase 2: filled in later, never blocking the collection desk.
+export const clinicalDetailsSchema = z.object({
+  clinicalIndication: optionalText,
+  referringClinician: optionalText,
+  previousTestHistory: optionalText
+});
+
 export const batchSchema = z.object({
   sampleIds: z.array(z.string()).min(1),
   courierName: z.string().optional().nullable()

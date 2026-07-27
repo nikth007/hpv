@@ -23,7 +23,7 @@ const rows: Row[] = [
     key: 'registeredToday',
     label: 'Registered today',
     hint: 'Samples collected today',
-    action: { label: '+ Register new', href: '/register' }
+    action: { label: '+ Register new', href: '/register/quick' }
   },
   {
     key: 'dispatchedToday',
