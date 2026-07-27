@@ -303,10 +303,34 @@ export function listSamples(
   if (options.resulted) {
     samples = samples.filter((s) => store.__hpvResults!.some((r) => r.sampleId === s.id));
   }
-  return samples.slice().reverse().map((sample) => {
+
+  const receivedAtFor = (sampleId: string) => {
+    const link = store.__hpvBatchSamples!.find((bs) => bs.sampleId === sampleId);
+    const batch = link ? store.__hpvBatches!.find((b) => b.id === link.batchId) : undefined;
+    return batch?.receivedAt;
+  };
+
+  const decorated = samples.map((sample) => {
     const result = store.__hpvResults!.find((r) => r.sampleId === sample.id);
-    return result ? { ...sample, result: result.result, reportedAt: result.reportedAt } : sample;
+    const receivedAt = receivedAtFor(sample.id);
+    const daysWaiting = receivedAt
+      ? Math.max(0, Math.floor(
+          (Date.parse(`${istDayKey(new Date())}T00:00:00Z`) - Date.parse(`${istDayKey(receivedAt)}T00:00:00Z`)) / 86400000
+        ))
+      : null;
+    return {
+      ...sample,
+      receivedAt,
+      daysWaiting,
+      ...(result ? { result: result.result, reportedAt: result.reportedAt } : {})
+    };
   });
+
+  // Lab queue is worked oldest-first; every other view stays newest-first.
+  if (options.labPending) {
+    return decorated.sort((a, b) => (a.receivedAt || '').localeCompare(b.receivedAt || ''));
+  }
+  return decorated.reverse();
 }
 
 export function createBatch(input: any, user: SessionUser) {

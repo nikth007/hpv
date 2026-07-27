@@ -22,12 +22,22 @@ function sampleSelect() {
            s.status,
            s.condition_status as "conditionStatus",
            lr.result,
-           lr.reported_at as "reportedAt"
+           lr.reported_at as "reportedAt",
+           hub.received_at as "receivedAt",
+           CASE WHEN hub.received_at IS NULL THEN NULL
+                ELSE (${IST_TODAY} - ${istDate('hub.received_at')}) END as "daysWaiting"
     FROM samples s
     JOIN patients p ON p.id = s.patient_id
     LEFT JOIN patient_identifiers pi ON pi.patient_id = p.id
     JOIN centers c ON c.id = s.center_id
     LEFT JOIN lab_results lr ON lr.sample_id = s.id
+    LEFT JOIN LATERAL (
+      SELECT b.received_at
+      FROM dispatch_batch_samples dbs
+      JOIN dispatch_batches b ON b.id = dbs.dispatch_batch_id
+      WHERE dbs.sample_id = s.id AND b.received_at IS NOT NULL
+      ORDER BY b.received_at DESC LIMIT 1
+    ) hub ON TRUE
   `;
 }
 
@@ -123,7 +133,12 @@ export async function GET(request: Request) {
       where += ` AND s.center_id = $${params.length}`;
     }
 
-    const samples = await query<any>(`${sampleSelect()} ${where} ORDER BY s.created_at DESC LIMIT 200`, params);
+    // Brief section 3.5: the lab works the queue oldest-first, so the longest
+    // waiting sample is reported first. Other views stay newest-first.
+    const order = labPending
+      ? 'ORDER BY hub.received_at ASC NULLS LAST, s.collection_date ASC'
+      : 'ORDER BY s.created_at DESC';
+    const samples = await query<any>(`${sampleSelect()} ${where} ${order} LIMIT 200`, params);
     return NextResponse.json({ samples });
   } catch (error) {
     return errorResponse(error, 'samples');
