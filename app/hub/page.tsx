@@ -3,6 +3,7 @@
 import { PackageCheck, RefreshCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 import StatCard from '@/components/StatCard';
 
 function statusLabel(value?: string) {
@@ -21,8 +22,8 @@ export default function HubPage() {
 
   async function load() {
     const [batchRes, dashboardRes] = await Promise.all([
-      fetch('/api/batches?receivePending=true').then((r) => r.json()),
-      fetch('/api/dashboard').then((r) => r.json())
+      fetchJson('/api/batches?receivePending=true').then((r) => r.data || {}),
+      fetchJson('/api/dashboard').then((r) => r.data || {})
     ]);
     setBatches(batchRes.batches || []);
     setStats(dashboardRes);
@@ -40,13 +41,8 @@ export default function HubPage() {
     const sampleIds = (activeBatch.samples || []).map((row: any) => row.id || row.sampleId || row.sample?.id).filter(Boolean);
     const scanMissing = scanned.length ? sampleIds.filter((id: string) => !scanned.includes(id) && !damaged.includes(id)) : [];
     const missingSampleIds = Array.from(new Set([...missing, ...scanMissing]));
-    const res = await fetch(`/api/batches/${activeBatch.id}/receive`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ missingSampleIds, damagedSampleIds: damaged })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Receive failed' });
+    const { ok, data, error } = await postJson(`/api/batches/${activeBatch.id}/receive`, { missingSampleIds, damagedSampleIds: damaged });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: `Batch received: ${data.batch.batchId}` });
     setActiveBatch(null);
     setMissing([]);

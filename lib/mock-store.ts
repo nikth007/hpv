@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser } from './types';
-import { batchCode, patientCode } from './ids';
+import { batchCode, patientCode, sampleId as formatSampleId, istDateCode, scopeFor, shortCodeFor } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
+import { formatIstDate, isIstToday, istDayKey } from './time';
+import { AppError } from './api-error';
 
 export const demoCenters: Center[] = [
-  { id: 'center-hub-iog', code: 'IOG-EGMORE', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
-  { id: 'center-stanley', code: 'STANLEY', name: 'Stanley', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-kmc', code: 'KMC', name: 'KMC', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-kgh', code: 'KGH-OMD', name: 'KGH / Omandurar Hospital', centerType: 'spoke', district: 'Chennai' },
-  { id: 'center-phc', code: 'PHC-CHC', name: 'PHC / CHC centers', centerType: 'spoke', district: 'Chennai' }
+  { id: 'center-hub-iog', code: 'IOG-EGMORE', shortCode: 'IOG', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
+  { id: 'center-stanley', code: 'STANLEY', shortCode: 'STN', name: 'Stanley', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-kmc', code: 'KMC', shortCode: 'KMC', name: 'KMC', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-kgh', code: 'KGH-OMD', shortCode: 'KGH', name: 'KGH / Omandurar Hospital', centerType: 'spoke', district: 'Chennai' },
+  { id: 'center-phc', code: 'PHC-CHC', shortCode: 'PHC', name: 'PHC / CHC centers', centerType: 'spoke', district: 'Chennai' }
 ];
 
 export const demoUsers: Array<SessionUser & { passwordHash: string }> = [
@@ -28,6 +30,17 @@ type InternalPatient = Patient & {
   abhaHash?: string | null;
 };
 
+type StatusLogEntry = {
+  id: string;
+  sampleId: string;
+  fromStatus: string | null;
+  toStatus: string;
+  performedBy?: string;
+  performedByRole?: string;
+  performedAt: string;
+  notes?: string;
+};
+
 type BatchSample = {
   batchId: string;
   sampleId: string;
@@ -41,6 +54,9 @@ const store = globalThis as typeof globalThis & {
   __hpvBatchSamples?: BatchSample[];
   __hpvResults?: LabResult[];
   __hpvReferrals?: Referral[];
+  __hpvSequences?: Record<string, number>;
+  __hpvStatusLog?: StatusLogEntry[];
+  __hpvPatientLinks?: Array<{ patientId: string; linkedPatientId: string }>;
 };
 
 store.__hpvPatients ??= [];
@@ -49,6 +65,38 @@ store.__hpvBatches ??= [];
 store.__hpvBatchSamples ??= [];
 store.__hpvResults ??= [];
 store.__hpvReferrals ??= [];
+store.__hpvSequences ??= {};
+store.__hpvStatusLog ??= [];
+store.__hpvPatientLinks ??= [];
+
+// Demo-mode mirror of sample_status_log. Insert-only, like the table.
+function logStatus(user: SessionUser | null, sampleId: string, fromStatus: string | null, toStatus: string, notes?: string) {
+  store.__hpvStatusLog!.push({
+    id: randomUUID(),
+    sampleId,
+    fromStatus,
+    toStatus,
+    performedBy: user?.fullName,
+    performedByRole: user?.role,
+    performedAt: new Date().toISOString(),
+    notes
+  });
+}
+
+export function sampleHistory(user: SessionUser, id: string) {
+  const sample = visibleSamples(user).find((s) => s.id === id || s.sampleId === id);
+  if (!sample) return null;
+  return {
+    sample,
+    history: store.__hpvStatusLog!.filter((entry) => entry.sampleId === sample.id)
+  };
+}
+
+function demoSequence(kind: 'sample' | 'patient' | 'batch', centerId?: string | null) {
+  const key = `${scopeFor(kind, centerId)}|${istDateCode()}`;
+  store.__hpvSequences![key] = (store.__hpvSequences![key] || 0) + 1;
+  return store.__hpvSequences![key];
+}
 
 export function getDemoUser(username: string) {
   return demoUsers.find((u) => u.username.toLowerCase() === username.toLowerCase());
@@ -86,6 +134,29 @@ function patientPublic(p: InternalPatient): Patient {
   return patient;
 }
 
+function spokeTodayFor(user: SessionUser) {
+  const samples = visibleSamples(user);
+  const batches = visibleBatches(user);
+  const sampleIds = new Set(samples.map((s) => s.id));
+  const todayBatches = batches.filter((b) => isIstToday(b.dispatchedAt));
+  const todayBatchIds = new Set(todayBatches.map((b) => b.id));
+  const results = store.__hpvResults!.filter((r) => sampleIds.has(r.sampleId));
+  const resultedSampleIds = new Set(results.map((r) => r.sampleId));
+
+  return {
+    registeredToday: samples.filter((s) => isIstToday(s.collectionDate)).length,
+    dispatchedToday: store.__hpvBatchSamples!.filter(
+      (bs) => todayBatchIds.has(bs.batchId) && sampleIds.has(bs.sampleId)
+    ).length,
+    pendingDispatch: samples.filter((s) => s.status === 'COLLECTED').length,
+    resultsToday: results.filter((r) => isIstToday(r.reportedAt)).length,
+    awaitingResults: samples.filter(
+      (s) => ['DISPATCHED', 'RECEIVED_AT_HUB', 'IN_PROCESS'].includes(s.status) && !resultedSampleIds.has(s.id)
+    ).length,
+    latestBatchId: todayBatches[todayBatches.length - 1]?.id ?? null
+  };
+}
+
 export function dashboardFor(user: SessionUser) {
   const patients = visiblePatients(user);
   const samples = visibleSamples(user);
@@ -98,6 +169,7 @@ export function dashboardFor(user: SessionUser) {
     : store.__hpvResults!;
 
   return {
+    spokeToday: spokeTodayFor(user),
     totalPatients: patients.length,
     uniquePatients: patients.length,
     totalSamples: samples.length,
@@ -169,7 +241,7 @@ export function createPatient(input: any, user: SessionUser) {
   const center = getCenter(user.centerId);
   const patient: InternalPatient = {
     id: randomUUID(),
-    patientCode: patientCode(center?.code),
+    patientCode: patientCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('patient', user.centerId)),
     fullName: input.fullName,
     dob: input.dob || undefined,
     ageYears: input.ageYears ? Number(input.ageYears) : undefined,
@@ -189,15 +261,12 @@ export function createPatient(input: any, user: SessionUser) {
 
 export function createSample(input: any, user: SessionUser) {
   const patient = store.__hpvPatients!.find((p) => p.id === input.patientId);
-  if (!patient) throw new Error('Patient not found');
-  if (user.role === 'spoke' && patient.centerId !== user.centerId) throw new Error('Patient is outside your center.');
+  if (!patient) throw new AppError('That patient could not be found.', 404);
+  if (user.role === 'spoke' && patient.centerId !== user.centerId) throw new AppError('This patient belongs to another centre, so you cannot collect their sample.', 403);
   const center = getCenter(user.centerId || patient.centerId);
-  const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
-  const prefix = `HPV-${center?.code || 'HPV'}-${today}-`;
-  const sequence = store.__hpvSamples!.filter((s) => s.sampleId.startsWith(prefix)).length + 1;
   const sample: Sample = {
     id: randomUUID(),
-    sampleId: `${prefix}${String(sequence).padStart(4, '0')}`,
+    sampleId: formatSampleId(shortCodeFor(center?.code, center?.shortCode), demoSequence('sample', center?.id)),
     patientId: patient.id,
     patientName: patient.fullName,
     aadhaarLast4: patient.aadhaarLast4,
@@ -209,10 +278,14 @@ export function createSample(input: any, user: SessionUser) {
     conditionStatus: 'OK'
   };
   store.__hpvSamples!.push(sample);
+  logStatus(user, sample.id, null, 'COLLECTED', `Collected at ${center?.name || 'spoke'}`);
   return sample;
 }
 
-export function listSamples(user: SessionUser, options: { id?: string; ids?: string[]; labPending?: boolean; status?: string; q?: string; today?: boolean } = {}) {
+export function listSamples(
+  user: SessionUser,
+  options: { id?: string; ids?: string[]; labPending?: boolean; status?: string; q?: string; today?: boolean; resulted?: boolean } = {}
+) {
   let samples = visibleSamples(user);
   if (options.ids?.length) samples = samples.filter((s) => options.ids!.includes(s.id));
   if (options.id) samples = samples.filter((s) => s.id === options.id || s.sampleId === options.id);
@@ -221,13 +294,43 @@ export function listSamples(user: SessionUser, options: { id?: string; ids?: str
     samples = samples.filter((s) => s.sampleId.toLowerCase().includes(q) || s.patientName?.toLowerCase().includes(q));
   }
   if (options.status) samples = samples.filter((s) => s.status === options.status);
-  if (options.today) samples = samples.filter((s) => s.collectionDate.slice(0, 10) === new Date().toISOString().slice(0, 10));
+  if (options.today) samples = samples.filter((s) => isIstToday(s.collectionDate));
   if (options.labPending) {
     samples = samples.filter(
       (s) => (s.status === 'RECEIVED_AT_HUB' || s.status === 'IN_PROCESS') && !store.__hpvResults!.some((r) => r.sampleId === s.id)
     );
   }
-  return samples.slice().reverse();
+  if (options.resulted) {
+    samples = samples.filter((s) => store.__hpvResults!.some((r) => r.sampleId === s.id));
+  }
+
+  const receivedAtFor = (sampleId: string) => {
+    const link = store.__hpvBatchSamples!.find((bs) => bs.sampleId === sampleId);
+    const batch = link ? store.__hpvBatches!.find((b) => b.id === link.batchId) : undefined;
+    return batch?.receivedAt;
+  };
+
+  const decorated = samples.map((sample) => {
+    const result = store.__hpvResults!.find((r) => r.sampleId === sample.id);
+    const receivedAt = receivedAtFor(sample.id);
+    const daysWaiting = receivedAt
+      ? Math.max(0, Math.floor(
+          (Date.parse(`${istDayKey(new Date())}T00:00:00Z`) - Date.parse(`${istDayKey(receivedAt)}T00:00:00Z`)) / 86400000
+        ))
+      : null;
+    return {
+      ...sample,
+      receivedAt,
+      daysWaiting,
+      ...(result ? { result: result.result, reportedAt: result.reportedAt } : {})
+    };
+  });
+
+  // Lab queue is worked oldest-first; every other view stays newest-first.
+  if (options.labPending) {
+    return decorated.sort((a, b) => (a.receivedAt || '').localeCompare(b.receivedAt || ''));
+  }
+  return decorated.reverse();
 }
 
 export function createBatch(input: any, user: SessionUser) {
@@ -235,10 +338,10 @@ export function createBatch(input: any, user: SessionUser) {
   const hub = demoCenters.find((c) => c.centerType === 'hub')!;
   const sampleIds = input.sampleIds as string[];
   const samples = store.__hpvSamples!.filter((s) => sampleIds.includes(s.id) && s.status === 'COLLECTED' && (user.role !== 'spoke' || s.centerId === user.centerId));
-  if (!samples.length) throw new Error('No eligible collected samples selected');
+  if (!samples.length) throw new AppError('None of the selected samples are still waiting for dispatch. Refresh the list and try again.');
   const batch: Batch = {
     id: randomUUID(),
-    batchId: batchCode(center?.code),
+    batchId: batchCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('batch', user.centerId)),
     sourceCenterId: center?.id || samples[0].centerId,
     sourceCenterName: center?.name || samples[0].centerName,
     hubCenterId: hub.id,
@@ -249,11 +352,13 @@ export function createBatch(input: any, user: SessionUser) {
     createdAt: new Date().toISOString()
   };
   store.__hpvBatches!.push(batch);
+  const skippedCount = sampleIds.length - samples.length;
   for (const s of samples) {
+    logStatus(user, s.id, s.status, 'DISPATCHED', `Dispatched to hub${input.courierName ? ` via ${input.courierName}` : ''}`);
     s.status = 'DISPATCHED';
     store.__hpvBatchSamples!.push({ batchId: batch.id, sampleId: s.id, receiveStatus: 'PENDING' });
   }
-  return batch;
+  return { batch, requestedCount: sampleIds.length, skippedCount };
 }
 
 export function listBatches(user: SessionUser, options: { receivePending?: boolean } = {}) {
@@ -267,10 +372,10 @@ export function listBatches(user: SessionUser, options: { receivePending?: boole
   }));
 }
 
-export function receiveBatch(id: string, input: { missingSampleIds?: string[]; damagedSampleIds?: string[] } = {}) {
+export function receiveBatch(id: string, input: { missingSampleIds?: string[]; damagedSampleIds?: string[] } = {}, user: SessionUser | null = null) {
   const batch = store.__hpvBatches!.find((b) => b.id === id);
-  if (!batch) throw new Error('Batch not found');
-  if (batch.status !== 'DISPATCHED') throw new Error('This batch has already been received.');
+  if (!batch) throw new AppError('That dispatch batch could not be found.', 404);
+  if (batch.status !== 'DISPATCHED') throw new AppError('This batch has already been received.', 409);
   const missing = new Set(input.missingSampleIds || []);
   const damaged = new Set(input.damagedSampleIds || []);
   const links = store.__hpvBatchSamples!.filter((bs) => bs.batchId === id);
@@ -281,15 +386,18 @@ export function receiveBatch(id: string, input: { missingSampleIds?: string[]; d
     if (missing.has(sample.id)) {
       link.receiveStatus = 'MISSING';
       sample.conditionStatus = 'MISSING';
+      logStatus(user, sample.id, sample.status, 'MISSING_AT_HUB', 'Listed on the manifest but not physically present at hub receipt');
       continue;
     }
     if (damaged.has(sample.id)) {
       link.receiveStatus = 'DAMAGED';
       sample.conditionStatus = 'DAMAGED';
+      logStatus(user, sample.id, sample.status, 'RECEIVED_AT_HUB', 'Received at hub but marked damaged');
       sample.status = 'RECEIVED_AT_HUB';
       continue;
     }
     link.receiveStatus = 'RECEIVED';
+    logStatus(user, sample.id, sample.status, 'RECEIVED_AT_HUB', 'Received at hub in good condition');
     sample.status = 'RECEIVED_AT_HUB';
     sample.conditionStatus = 'OK';
   }
@@ -300,10 +408,12 @@ export function receiveBatch(id: string, input: { missingSampleIds?: string[]; d
 
 export function createResult(input: any, user: SessionUser) {
   const sample = store.__hpvSamples!.find((s) => s.id === input.sampleId || s.sampleId === input.sampleId);
-  if (!sample) throw new Error('Sample not found');
-  if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) throw new Error('Sample has not been received at hub.');
+  if (!sample) throw new AppError('That sample barcode could not be found.', 404);
+  if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) throw new AppError('This sample has not been received at the hub yet, so a result cannot be entered.');
   const patient = store.__hpvPatients!.find((p) => p.id === sample.patientId);
-  sample.status = isPositive(input.result) ? 'REFERRED' : 'REPORTED';
+  const nextStatus = isPositive(input.result) ? 'REFERRED' : 'REPORTED';
+  logStatus(user, sample.id, sample.status, nextStatus, `Result reported: ${input.result}`);
+  sample.status = nextStatus;
   const result: LabResult = {
     id: randomUUID(),
     sampleId: sample.id,
@@ -348,11 +458,274 @@ export function listReferrals(user?: SessionUser) {
 
 export function updateReferral(id: string, input: any) {
   const referral = store.__hpvReferrals!.find((r) => r.id === id);
-  if (!referral) throw new Error('Referral not found');
+  if (!referral) throw new AppError('That referral could not be found.', 404);
   referral.followUpStatus = input.followUpStatus || referral.followUpStatus;
   referral.followUpDate = input.followUpDate || referral.followUpDate;
   referral.notes = input.notes ?? referral.notes;
   referral.referredToCenterId = input.referredToCenterId || referral.referredToCenterId;
   referral.referredToCenterName = input.referredToCenterName || referral.referredToCenterName;
   return referral;
+}
+
+// Demo-mode equivalents of the programme reports. Same shapes as lib/reports.ts
+// so the /reports page behaves identically with or without a database.
+function istDay(value?: string | null) {
+  return value ? istDayKey(value) : '';
+}
+
+function inRange(value: string | null | undefined, range: { from: string; to: string }) {
+  const day = istDay(value);
+  return Boolean(day) && day >= range.from && day <= range.to;
+}
+
+function spokeCenters(centerId?: string | null) {
+  return demoCenters.filter((c) => c.centerType === 'spoke' && (!centerId || c.id === centerId));
+}
+
+function resultFor(sampleId: string) {
+  return store.__hpvResults!.find((r) => r.sampleId === sampleId);
+}
+
+function batchForSample(sampleId: string) {
+  const link = store.__hpvBatchSamples!.find((bs) => bs.sampleId === sampleId);
+  return link ? store.__hpvBatches!.find((b) => b.id === link.batchId) : undefined;
+}
+
+export function demoReport(tab: string, range: { from: string; to: string }, centerId?: string | null) {
+  const centers = spokeCenters(centerId);
+
+  if (tab === 'daily') {
+    return {
+      rows: centers.map((center) => {
+        const samples = store.__hpvSamples!.filter((s) => s.centerId === center.id);
+        return {
+          centerId: center.id,
+          centerName: center.name,
+          registered: samples.filter((s) => inRange(s.collectionDate, range)).length,
+          dispatched: samples.filter((s) => inRange(batchForSample(s.id)?.dispatchedAt, range)).length,
+          receivedAtHub: samples.filter((s) => inRange(batchForSample(s.id)?.receivedAt, range)).length,
+          resulted: samples.filter((s) => inRange(resultFor(s.id)?.reportedAt, range)).length,
+          pendingResult: samples.filter(
+            (s) => ['DISPATCHED', 'RECEIVED_AT_HUB', 'IN_PROCESS'].includes(s.status) && !resultFor(s.id)
+          ).length
+        };
+      })
+    };
+  }
+
+  if (tab === 'results') {
+    const rows = centers.map((center) => {
+      const results = store.__hpvSamples!
+        .filter((s) => s.centerId === center.id)
+        .map((s) => resultFor(s.id))
+        .filter((r): r is LabResult => Boolean(r) && inRange(r!.reportedAt, range));
+      const count = (value: string) => results.filter((r) => r.result === value).length;
+      const positive = results.filter((r) => isPositive(r.result)).length;
+      return {
+        centerId: center.id,
+        centerName: center.name,
+        screened: results.length,
+        positive,
+        hpv16: count('POSITIVE_HPV_16'),
+        hpv18: count('POSITIVE_HPV_18'),
+        otherHighRisk: count('POSITIVE_OTHER_HR_HPV'),
+        negative: count('NEGATIVE'),
+        inadequate: count('INVALID_REPEAT_REQUIRED'),
+        positivityRate: results.length ? Math.round((positive / results.length) * 1000) / 10 : 0
+      };
+    });
+    const referrals = store.__hpvReferrals!.filter((r) => isPositive(r.result));
+    const attended = referrals.filter((r) => ['VISITED', 'COMPLETED'].includes(r.followUpStatus)).length;
+    const totalScreened = store.__hpvResults!.length;
+    const totalPositive = store.__hpvResults!.filter((r) => isPositive(r.result)).length;
+    return {
+      rows,
+      summary: {
+        totalSamples: store.__hpvSamples!.length,
+        totalScreened,
+        totalPositive,
+        totalReferrals: referrals.length,
+        referralsAttended: attended,
+        referralsLost: referrals.filter((r) => r.followUpStatus === 'LOST_TO_FOLLOWUP').length,
+        positivityRate: totalScreened ? Math.round((totalPositive / totalScreened) * 1000) / 10 : 0,
+        referralConversionRate: referrals.length ? Math.round((attended / referrals.length) * 1000) / 10 : 0
+      }
+    };
+  }
+
+  if (tab === 'followup') {
+    const today = istDayKey(new Date());
+    return {
+      rows: store.__hpvReferrals!
+        .filter((r) => isPositive(r.result))
+        .map((referral) => {
+          const sample = store.__hpvSamples!.find((s) => s.id === referral.sampleId);
+          const patient = store.__hpvPatients!.find((p) => p.id === referral.patientId);
+          const result = referral.sampleId ? resultFor(referral.sampleId) : undefined;
+          const resultDay = istDay(result?.reportedAt);
+          return {
+            id: referral.id,
+            patientName: referral.patientName || patient?.fullName,
+            mobile: patient?.mobile,
+            sampleCode: referral.sampleCode || sample?.sampleId,
+            centerName: sample?.centerName,
+            result: referral.result,
+            resultDate: result?.reportedAt,
+            followUpStatus: referral.followUpStatus,
+            followUpDate: referral.followUpDate,
+            notes: referral.notes,
+            daysSinceResult: resultDay
+              ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${resultDay}T00:00:00Z`)) / 86400000)
+              : null
+          };
+        })
+        .filter((row) => !centerId || store.__hpvSamples!.some((s) => s.sampleId === row.sampleCode && s.centerId === centerId))
+    };
+  }
+
+  // turnaround
+  const days = (later?: string | null, earlier?: string | null) =>
+    later && earlier ? (Date.parse(later) - Date.parse(earlier)) / 86400000 : null;
+  const mean = (values: Array<number | null>) => {
+    const present = values.filter((v): v is number => v !== null);
+    return present.length ? Math.round((present.reduce((a, b) => a + b, 0) / present.length) * 10) / 10 : null;
+  };
+
+  const breaches: any[] = [];
+  const rows = centers.map((center) => {
+    const samples = store.__hpvSamples!
+      .filter((s) => s.centerId === center.id)
+      .map((s) => ({ sample: s, batch: batchForSample(s.id), result: resultFor(s.id) }))
+      .filter((row) => row.result && inRange(row.result.reportedAt, range));
+
+    for (const row of samples) {
+      const total = days(row.result!.reportedAt, row.sample.collectionDate);
+      if (total !== null && total > 7) {
+        breaches.push({
+          sampleCode: row.sample.sampleId,
+          patientName: row.sample.patientName,
+          centerName: center.name,
+          collectionDate: row.sample.collectionDate,
+          reportedAt: row.result!.reportedAt,
+          totalDays: Math.round(total * 10) / 10
+        });
+      }
+    }
+
+    return {
+      centerId: center.id,
+      centerName: center.name,
+      resulted: samples.length,
+      collectionToDispatch: mean(samples.map((r) => days(r.batch?.dispatchedAt, r.sample.collectionDate))),
+      dispatchToReceipt: mean(samples.map((r) => days(r.batch?.receivedAt, r.batch?.dispatchedAt))),
+      receiptToResult: mean(samples.map((r) => days(r.result!.reportedAt, r.batch?.receivedAt))),
+      totalDays: mean(samples.map((r) => days(r.result!.reportedAt, r.sample.collectionDate))),
+      over7Days: samples.filter((r) => {
+        const total = days(r.result!.reportedAt, r.sample.collectionDate);
+        return total !== null && total > 7;
+      }).length
+    };
+  });
+  return { rows, breaches };
+}
+
+// Demo-mode equivalent of POST /api/patients/quick.
+// Mirrors lib/duplicates.ts: block a repeat at the same centre inside 30 days,
+// reuse the record for a later round, link across centres.
+export function quickRegister(input: any, user: SessionUser) {
+  const aadhaar = normalizeAadhaar(input.aadhaar);
+  const abha = normalizeAbha(input.abhaNumber);
+  const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
+  const abhaHash = abha ? hashIdentifier(abha) : null;
+  const matches = store.__hpvPatients!.filter(
+    (p) => (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash)
+  );
+  const center = getCenter(user.centerId);
+  const lastSampleFor = (id: string) => store.__hpvSamples!.filter((s) => s.patientId === id).slice(-1)[0];
+  const summarise = (p: InternalPatient) => {
+    const last = lastSampleFor(p.id);
+    const sameCenter = p.centerId === user.centerId;
+    const days = last ? Math.floor((Date.now() - Date.parse(last.collectionDate)) / 86400000) : null;
+    return {
+      patientId: p.id,
+      patientCode: p.patientCode,
+      fullName: sameCenter || user.role !== 'spoke' ? p.fullName : undefined,
+      centerName: p.centerName,
+      sameCenter,
+      lastSampleId: last?.sampleId,
+      lastCollectionDate: last?.collectionDate,
+      daysSinceLastSample: days
+    };
+  };
+
+  const sameCenterMatch = matches.find((p) => p.centerId === user.centerId);
+  let reusePatient: InternalPatient | undefined;
+  let notice: string | null = null;
+  let linkTo: InternalPatient | undefined;
+
+  if (sameCenterMatch) {
+    const match = summarise(sameCenterMatch);
+    const days = match.daysSinceLastSample;
+    if (days !== null && days < 30) {
+      const when = match.lastCollectionDate ? formatIstDate(match.lastCollectionDate) : 'recently';
+      return {
+        duplicate: match,
+        blockMessage: `This person was already registered here ${days} day${days === 1 ? '' : 's'} ago. Sample ${match.lastSampleId} was collected on ${when}.`
+      };
+    }
+    reusePatient = sameCenterMatch;
+    notice = `Existing patient ${sameCenterMatch.patientCode} reused \u2014 last screened ${days ?? 'over 30'} days ago.`;
+  } else if (matches.length) {
+    linkTo = matches[0];
+    notice = `This person is also registered at ${matches[0].centerName || 'another centre'}. The records have been linked.`;
+  }
+
+  const patient: InternalPatient = reusePatient || {
+    id: randomUUID(),
+    patientCode: patientCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('patient', user.centerId)),
+    fullName: input.fullName,
+    ageYears: Number(input.ageYears),
+    gender: 'female',
+    mobile: input.mobile,
+    aadhaarLast4: aadhaar ? aadhaar.slice(-4) : undefined,
+    abhaNumber: abha ? maskAbha(abha) || undefined : undefined,
+    aadhaarHash,
+    abhaHash,
+    centerId: user.centerId || undefined,
+    centerName: center?.name,
+    createdAt: new Date().toISOString()
+  };
+  if (!reusePatient) store.__hpvPatients!.push(patient);
+  if (linkTo) {
+    store.__hpvPatientLinks!.push({ patientId: patient.id, linkedPatientId: linkTo.id });
+    store.__hpvPatientLinks!.push({ patientId: linkTo.id, linkedPatientId: patient.id });
+  }
+
+  const sample: Sample = {
+    id: randomUUID(),
+    sampleId: formatSampleId(shortCodeFor(center?.code, center?.shortCode), demoSequence('sample', center?.id)),
+    patientId: patient.id,
+    patientName: patient.fullName,
+    aadhaarLast4: patient.aadhaarLast4,
+    centerId: center?.id || 'unknown',
+    centerName: center?.name,
+    collectionMode: input.collectionMode || 'PROVIDER_COLLECTED',
+    collectionDate: new Date().toISOString(),
+    status: 'COLLECTED',
+    conditionStatus: 'OK'
+  };
+  store.__hpvSamples!.push(sample);
+  logStatus(user, sample.id, null, 'COLLECTED', `Collected at ${center?.name || 'spoke'}`);
+
+  return { patient: patientPublic(patient), sample, notice };
+}
+
+export function updateClinicalDetails(user: SessionUser, id: string, input: any) {
+  const sample = visibleSamples(user).find((s) => s.id === id || s.sampleId === id) as any;
+  if (!sample) return null;
+  if (input.clinicalIndication !== undefined) sample.clinicalIndication = input.clinicalIndication;
+  if (input.referringClinician !== undefined) sample.referringClinician = input.referringClinician;
+  if (input.previousTestHistory !== undefined) sample.previousTestHistory = input.previousTestHistory;
+  sample.clinicalDetailsUpdatedAt = new Date().toISOString();
+  return sample;
 }

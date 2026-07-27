@@ -1,33 +1,54 @@
 'use client';
 
-import { Printer, RefreshCcw, TestTube2 } from 'lucide-react';
+import { History, Printer, RefreshCcw, TestTube2 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 
 function statusLabel(value?: string) {
   return value ? value.replaceAll('_', ' ') : '-';
 }
 
 export default function SamplesPage() {
+  return (
+    <Suspense fallback={<div className="card">Loading samples...</div>}>
+      <SamplesView />
+    </Suspense>
+  );
+}
+
+function SamplesView() {
+  // Deep links such as /samples?status=REPORTED&today=false let the dashboard reach
+  // a filtered list in a single tap.
+  const searchParams = useSearchParams();
   const [patients, setPatients] = useState<any[]>([]);
   const [samples, setSamples] = useState<any[]>([]);
   const [patientId, setPatientId] = useState('');
   const [collectionMode, setCollectionMode] = useState('PROVIDER_COLLECTED');
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('');
-  const [todayOnly, setTodayOnly] = useState(true);
+  const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [status, setStatus] = useState(searchParams.get('status') || '');
+  const [todayOnly, setTodayOnly] = useState(searchParams.get('today') !== 'false');
+  const [resultedOnly, setResultedOnly] = useState(searchParams.get('resulted') === 'true');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [message, setMessage] = useState<any>(null);
 
-  async function load() {
+  async function load(
+    overrides: { query?: string; status?: string; todayOnly?: boolean; resultedOnly?: boolean } = {}
+  ) {
+    const nextQuery = overrides.query ?? query;
+    const nextStatus = overrides.status ?? status;
+    const nextTodayOnly = overrides.todayOnly ?? todayOnly;
+    const nextResultedOnly = overrides.resultedOnly ?? resultedOnly;
     const params = new URLSearchParams();
-    if (query) params.set('q', query);
-    if (status) params.set('status', status);
-    if (todayOnly) params.set('today', 'true');
+    if (nextQuery) params.set('q', nextQuery);
+    if (nextStatus) params.set('status', nextStatus);
+    if (nextTodayOnly) params.set('today', 'true');
+    if (nextResultedOnly) params.set('resulted', 'true');
     const [patientRes, sampleRes] = await Promise.all([
-      fetch(`/api/patients?q=${encodeURIComponent(query)}`).then((r) => r.json()),
-      fetch(`/api/samples?${params.toString()}`).then((r) => r.json())
+      fetchJson(`/api/patients?q=${encodeURIComponent(nextQuery)}`).then((r) => r.data || {}),
+      fetchJson(`/api/samples?${params.toString()}`).then((r) => r.data || {})
     ]);
     setPatients(patientRes.patients || []);
     setSamples(sampleRes.samples || []);
@@ -38,13 +59,8 @@ export default function SamplesPage() {
 
   async function create() {
     setMessage(null);
-    const res = await fetch('/api/samples', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patientId, collectionMode })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not create sample' });
+    const { ok, data, error } = await postJson('/api/samples', { patientId, collectionMode });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: `Sample created: ${data.sample.sampleId}`, sample: data.sample });
     setPatientId('');
     await load();
@@ -61,7 +77,7 @@ export default function SamplesPage() {
       <PageHeader
         kicker="Samples"
         title="Collect and print barcodes"
-        right={<button className="btn secondary" onClick={load}><RefreshCcw size={18} aria-hidden="true" />Refresh</button>}
+        right={<button className="btn secondary" onClick={() => load()}><RefreshCcw size={18} aria-hidden="true" />Refresh</button>}
       />
       <div className="grid two">
         <div className="card">
@@ -71,7 +87,7 @@ export default function SamplesPage() {
               <label>Search patient</label>
               <div className="actions">
                 <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, patient code, or mobile" />
-                <button className="btn secondary" onClick={load}>Search</button>
+                <button className="btn secondary" onClick={() => load()}>Search</button>
               </div>
             </div>
             <div className="field">
@@ -123,7 +139,12 @@ export default function SamplesPage() {
         <div className="actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
           <h2 style={{ margin: 0 }}>Samples</h2>
           <div className="actions">
-            <select className="select" value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: 190 }}>
+            <select
+              className="select"
+              value={status}
+              onChange={(e) => { setStatus(e.target.value); load({ status: e.target.value }); }}
+              style={{ width: 190 }}
+            >
               <option value="">All statuses</option>
               <option value="COLLECTED">Collected</option>
               <option value="DISPATCHED">Dispatched</option>
@@ -131,14 +152,26 @@ export default function SamplesPage() {
               <option value="REPORTED">Reported</option>
               <option value="REFERRED">Referred</option>
             </select>
-            <label className="mini"><input type="checkbox" checked={todayOnly} onChange={(e) => setTodayOnly(e.target.checked)} /> Today</label>
-            <button className="btn secondary" onClick={load}>Apply</button>
+            <label className="mini">
+              <input
+                type="checkbox"
+                checked={todayOnly}
+                onChange={(e) => { setTodayOnly(e.target.checked); load({ todayOnly: e.target.checked }); }}
+              /> Today
+            </label>
+            <label className="mini">
+              <input
+                type="checkbox"
+                checked={resultedOnly}
+                onChange={(e) => { setResultedOnly(e.target.checked); load({ resultedOnly: e.target.checked }); }}
+              /> Has result
+            </label>
             <Link className="btn" href={labelHref}><Printer size={16} aria-hidden="true" />Print labels ({selectedLabels.length || 'today'})</Link>
           </div>
         </div>
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th></th><th>Sample</th><th>Patient</th><th>Center</th><th>Mode</th><th>Status</th><th>Label</th></tr></thead>
+            <thead><tr><th></th><th>Sample</th><th>Patient</th><th>Center</th><th>Status</th><th>Result</th><th>Label</th><th>Trail</th></tr></thead>
             <tbody>
               {samples.map((s) => (
                 <tr key={s.id}>
@@ -146,12 +179,17 @@ export default function SamplesPage() {
                   <td><strong>{s.sampleId}</strong></td>
                   <td>{s.patientName || s.patientId}</td>
                   <td>{s.centerName}</td>
-                  <td>{statusLabel(s.collectionMode)}</td>
                   <td><span className="badge">{statusLabel(s.status)}</span></td>
+                  <td>
+                    {s.result
+                      ? <span className={`badge ${String(s.result).startsWith('POSITIVE') ? 'danger' : 'ok'}`}>{statusLabel(s.result)}</span>
+                      : <span className="mini">Awaiting</span>}
+                  </td>
                   <td><Link className="btn secondary" href={`/samples/${s.id}/label`}><Printer size={16} aria-hidden="true" />Print</Link></td>
+                  <td><Link className="btn secondary" href={`/samples/${s.id}/history`}><History size={16} aria-hidden="true" />Trail</Link></td>
                 </tr>
               ))}
-              {!samples.length && <tr><td colSpan={7} className="mini">No samples found.</td></tr>}
+              {!samples.length && <tr><td colSpan={8} className="mini">No samples found.</td></tr>}
             </tbody>
           </table>
         </div>

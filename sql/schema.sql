@@ -3,6 +3,9 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS centers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   code TEXT UNIQUE NOT NULL,
+  -- Short code used in barcodes: HPV-[SHORT_CODE]-[YYYYMMDD]-[NNNN].
+  -- Backfilled from `code` by sql/migrations/001 when not set explicitly.
+  short_code TEXT,
   name TEXT NOT NULL,
   center_type TEXT NOT NULL CHECK (center_type IN ('hub','spoke')),
   district TEXT,
@@ -57,8 +60,11 @@ CREATE TABLE IF NOT EXISTS patient_identifiers (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_patient_identifiers_aadhaar_hash ON patient_identifiers(aadhaar_hash) WHERE aadhaar_hash IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_patient_identifiers_abha_hash ON patient_identifiers(abha_hash) WHERE abha_hash IS NOT NULL;
+-- Deliberately NOT unique: the same woman may be registered at a second spoke,
+-- and rescreened in a later round. Duplicate policy lives in the application
+-- (brief section 4.1) -- see sql/migrations/004.
+CREATE INDEX IF NOT EXISTS idx_patient_identifiers_aadhaar_hash ON patient_identifiers(aadhaar_hash) WHERE aadhaar_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_patient_identifiers_abha_hash ON patient_identifiers(abha_hash) WHERE abha_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_patient_identifiers_abha_number ON patient_identifiers(abha_number);
 
 CREATE TABLE IF NOT EXISTS samples (
@@ -72,6 +78,11 @@ CREATE TABLE IF NOT EXISTS samples (
   status TEXT NOT NULL CHECK (status IN ('COLLECTED','DISPATCHED','RECEIVED_AT_HUB','IN_PROCESS','REPORTED','REFERRED')) DEFAULT 'COLLECTED',
   condition_status TEXT NOT NULL CHECK (condition_status IN ('OK','MISSING','DAMAGED')) DEFAULT 'OK',
   condition_notes TEXT,
+  -- Phase-2 clinical detail; optional at collection time. See migration 003.
+  clinical_indication TEXT,
+  referring_clinician TEXT,
+  previous_test_history TEXT,
+  clinical_details_updated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -179,3 +190,40 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events(status);
 CREATE INDEX IF NOT EXISTS idx_outbox_events_event_type ON outbox_events(event_type);
+
+-- Links between patient records that share an identifier across centres.
+-- See sql/migrations/004_duplicate_rules_and_patient_links.sql.
+CREATE TABLE IF NOT EXISTS patient_links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  linked_patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  link_reason TEXT NOT NULL DEFAULT 'SAME_IDENTIFIER_DIFFERENT_CENTER',
+  created_by UUID REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (patient_id, linked_patient_id),
+  CHECK (patient_id <> linked_patient_id)
+);
+CREATE INDEX IF NOT EXISTS idx_patient_links_patient_id ON patient_links(patient_id);
+
+-- Immutable per-sample status transition log. See
+-- sql/migrations/002_sample_status_log.sql for the immutability rules.
+CREATE TABLE IF NOT EXISTS sample_status_log (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sample_id UUID NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  performed_by_user_id UUID REFERENCES users(id),
+  performed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sample_status_log_sample_id ON sample_status_log(sample_id, performed_at);
+
+-- Daily per-centre counters for sample, patient and batch IDs. See
+-- sql/migrations/001_id_sequences_and_short_codes.sql.
+CREATE TABLE IF NOT EXISTS id_sequences (
+  scope TEXT NOT NULL,
+  seq_date DATE NOT NULL,
+  next_value INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (scope, seq_date)
+);

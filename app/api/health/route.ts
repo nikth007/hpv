@@ -33,11 +33,16 @@ export async function GET() {
     );
   }
 
-  const rows = await query<{ patients: number }>(`SELECT count(*)::int as patients FROM patients`);
+  // This endpoint is unauthenticated, so it proves connectivity without
+  // disclosing programme size. It previously returned the live patient count.
+  try {
+    await query(`SELECT 1`);
+  } catch {
+    return NextResponse.json({ ok: false, mode: 'database', database: 'unreachable' }, { status: 503 });
+  }
   return NextResponse.json({
     ok: true,
     mode: 'database',
-    database: 'connected',
-    patients: rows[0]?.patients ?? 0
+    database: 'connected'
   });
 }

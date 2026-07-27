@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
@@ -57,15 +58,15 @@ export async function GET(request: Request) {
       params
     );
     return NextResponse.json({ referrals });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'referrals');
   }
 }
 
 export async function PATCH(request: Request) {
   try {
     const user = await requireUser();
-    if (!['admin', 'hub', 'spoke'].includes(user.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!['admin', 'hub', 'spoke'].includes(user.role)) return NextResponse.json({ error: 'Your role cannot update referral follow-up.' }, { status: 403 });
     const body = referralUpdateSchema.parse(await request.json());
     if (isDemoMode) return NextResponse.json({ referral: updateReferral(body.id, body) });
 
@@ -73,9 +74,9 @@ export async function PATCH(request: Request) {
       `SELECT r.id, p.center_id FROM referrals r JOIN patients p ON p.id = r.patient_id WHERE r.id = $1 LIMIT 1`,
       [body.id]
     );
-    if (!existing.length) return NextResponse.json({ error: 'Referral not found' }, { status: 404 });
+    if (!existing.length) return NextResponse.json({ error: 'That referral could not be found.' }, { status: 404 });
     if (user.role === 'spoke' && existing[0].center_id !== user.centerId) {
-      return NextResponse.json({ error: 'Referral is outside your center' }, { status: 403 });
+      return NextResponse.json({ error: 'This referral belongs to another centre.' }, { status: 403 });
     }
 
     const rows = await query<any>(
@@ -96,7 +97,7 @@ export async function PATCH(request: Request) {
       followUpDate: body.followUpDate
     });
     return NextResponse.json({ referral });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'referrals');
   }
 }

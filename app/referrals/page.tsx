@@ -3,6 +3,7 @@
 import { Download, RefreshCcw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
 
 const statuses = [
   ['PENDING_CONTACT', 'Pending contact'],
@@ -36,7 +37,7 @@ export default function ReferralsPage() {
     const params = new URLSearchParams();
     if (status) params.set('status', status);
     if (q) params.set('q', q);
-    const data = await fetch(`/api/referrals?${params.toString()}`).then((r) => r.json());
+    const data = await fetchJson(`/api/referrals?${params.toString()}`).then((r) => r.data || {});
     setReferrals(data.referrals || []);
   }
 
@@ -48,13 +49,8 @@ export default function ReferralsPage() {
 
   async function save(referral: any) {
     const payload = { id: referral.id, ...(drafts[referral.id] || {}) };
-    const res = await fetch('/api/referrals', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not update referral' });
+    const { ok, error } = await postJson('/api/referrals', payload, { method: 'PATCH' });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: 'Referral updated.' });
     await load();
   }

@@ -224,7 +224,9 @@ button { cursor: pointer; }
 .toast.success { background: #ecfdf3; border-color: #abefc6; color: var(--green); }
 
 .label-sheet {
-  width: 360px;
+  /* Fixed 360px overflowed a 390px phone and clipped the barcode. */
+  width: min(360px, 100%);
+  max-width: 100%;
   background: white;
   border: 1px solid #101828;
   padding: 14px;
@@ -237,8 +239,10 @@ button { cursor: pointer; }
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 12px;
 }
+.label-sheet svg { max-width: 100%; height: auto; }
 .barcode {
   min-height: 72px;
+  overflow-wrap: anywhere;
   display: grid;
   place-items: center;
   border: 1px solid #101828;
@@ -248,9 +252,88 @@ button { cursor: pointer; }
 }
 .manifest { background: white; }
 
+/* Spoke coordinator "today" card */
+.today-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  max-width: 720px;
+}
+.today-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.today-head strong { font-size: 16px; }
+.today-head span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.today-rows { list-style: none; margin: 0; padding: 0; }
+.today-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(140px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #eaecf0;
+}
+.today-rows li:last-child { border-bottom: 0; }
+.today-label { display: grid; gap: 2px; min-width: 0; }
+.today-label strong { font-size: 15px; }
+.today-label span { color: var(--muted); font-size: 12px; }
+.today-num {
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 56px;
+}
+.today-action { display: flex; justify-content: flex-end; }
+.today-action .btn { min-height: 44px; white-space: nowrap; }
+
+.offline-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius);
+  background: #fffaeb;
+  border: 1px solid #fec84b;
+  color: var(--amber);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mobile-bar { display: none; }
+
 @media (max-width: 960px) {
   .shell { grid-template-columns: 1fr; }
-  .sidebar { position: relative; min-height: auto; }
+  .mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .mobile-bar .brand { margin-bottom: 0; }
+  .mobile-bar .btn { min-width: 44px; min-height: 44px; padding: 10px; }
+  .desktop-only { display: none; }
+  /* Collapsed by default; the hamburger toggles .open. */
+  .sidebar { display: none; position: relative; min-height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar.open { display: block; }
+  .nav a { min-height: 44px; align-items: center; }
   .sidebar-foot { position: static; margin-top: 16px; }
   .main { padding: 16px; }
   .grid.two, .grid.three, .grid.four, .action-grid { grid-template-columns: 1fr; }
@@ -259,15 +342,112 @@ button { cursor: pointer; }
   .stepper { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; }
   .title { font-size: 24px; }
+  .today-rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-action { grid-column: 1 / -1; justify-content: stretch; }
+  .today-action .btn { width: 100%; }
 }
 
 @media print {
   body { background: white; }
-  .sidebar, .topbar, .no-print, .btn { display: none !important; }
+  .sidebar, .mobile-bar, .topbar, .no-print, .btn, .offline-banner, .tabs { display: none !important; }
   .shell { display: block; }
   .main { padding: 0; }
   .card { border: 0; box-shadow: none; padding: 0; }
   .table { min-width: 0; }
   .label-sheet { page-break-inside: avoid; }
   .label-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Thermal label geometry. Without an @page rule every label printed on A4 with
+   browser margins, which a 50x25mm roll printer cannot use. */
+@page thermal-label { size: 50mm 25mm; margin: 1mm; }
+
+@media print {
+  .labels-page.label-size-thermal { page: thermal-label; }
+  .labels-page.label-size-thermal .label-grid { display: block; }
+  .labels-page.label-size-thermal .label-sheet {
+    width: 48mm;
+    height: 23mm;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    gap: 0;
+    font-size: 4.6pt;
+    line-height: 1.1;
+    page-break-after: always;
+    break-after: page;
+  }
+  .labels-page.label-size-thermal .label-sheet:last-child { page-break-after: auto; break-after: auto; }
+  .labels-page.label-size-thermal .label-sheet strong { font-size: 4.4pt; line-height: 1; }
+  .labels-page.label-size-thermal .label-sheet svg { width: 46mm; height: 7mm; display: block; }
+  .labels-page.label-size-thermal .barcode {
+    min-height: 0;
+    border: 0;
+    font-size: 6.5pt;
+    font-weight: 700;
+    padding: 0;
+    line-height: 1.1;
+    display: block;
+    text-align: center;
+  }
+
+  /* A4 fallback for sites with only an office printer: 3 columns per sheet. */
+  .labels-page.label-size-a4 .label-grid { grid-template-columns: repeat(3, 1fr); gap: 4mm; }
+  .labels-page.label-size-a4 .label-sheet { width: 100%; font-size: 8pt; }
+  .labels-page.label-size-a4 .label-sheet svg { width: 100%; height: 12mm; }
+}
+
+/* Report tabs and the amber "needs chasing" row highlight */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.tab {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: #344054;
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 14px;
+  min-height: 44px;
+}
+.tab.active { background: var(--blue); border-color: var(--blue); color: white; }
+.table tfoot td { border-top: 2px solid var(--line); background: #f9fafb; }
+.row-stale td { background: #fffaeb !important; }
+.row-stale td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+
+/* Fast registration: large targets, single column, thumb-reachable action */
+.quick-form { max-width: 520px; }
+.quick-form .input { min-height: 52px; font-size: 17px; }
+.quick-form .field label { font-size: 14px; }
+.btn-lg { min-height: 56px; font-size: 17px; }
+
+/* Dispatch manifest: a sheet that travels with the physical samples */
+.manifest-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--text);
+  margin-bottom: 12px;
+}
+.manifest-meta { margin-bottom: 12px; font-size: 14px; }
+.manifest-signoff {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 28px;
+}
+.manifest-signoff span { font-size: 12px; color: var(--muted); }
+.sig-line { border-bottom: 1px solid var(--text); height: 34px; }
+
+@media print {
+  .manifest { page-break-inside: auto; }
+  .manifest thead { display: table-header-group; }
+  .manifest tr { page-break-inside: avoid; }
+  .manifest-signoff { page-break-inside: avoid; }
+}
+
+@media (max-width: 960px) {
+  .manifest-signoff { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

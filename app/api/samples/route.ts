@@ -1,18 +1,12 @@
 import { NextResponse } from 'next/server';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { AppError, errorResponse } from '@/lib/api-error';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createSample, listSamples } from '@/lib/mock-store';
 import { sampleSchema } from '@/lib/validators';
-
-function dayCode() {
-  const d = new Date();
-  return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function sequentialSampleId(centerCode = 'HPV', sequence: number) {
-  return `HPV-${centerCode}-${dayCode()}-${String(sequence).padStart(4, '0')}`;
-}
+import { IST_TODAY, istDate } from '@/lib/time';
+import { nextSampleId } from '@/lib/sequence';
 
 function sampleSelect() {
   return `
@@ -26,18 +20,31 @@ function sampleSelect() {
            s.collection_mode as "collectionMode",
            s.collection_date as "collectionDate",
            s.status,
-           s.condition_status as "conditionStatus"
+           s.condition_status as "conditionStatus",
+           lr.result,
+           lr.reported_at as "reportedAt",
+           hub.received_at as "receivedAt",
+           CASE WHEN hub.received_at IS NULL THEN NULL
+                ELSE (${IST_TODAY} - ${istDate('hub.received_at')}) END as "daysWaiting"
     FROM samples s
     JOIN patients p ON p.id = s.patient_id
     LEFT JOIN patient_identifiers pi ON pi.patient_id = p.id
     JOIN centers c ON c.id = s.center_id
+    LEFT JOIN lab_results lr ON lr.sample_id = s.id
+    LEFT JOIN LATERAL (
+      SELECT b.received_at
+      FROM dispatch_batch_samples dbs
+      JOIN dispatch_batches b ON b.id = dbs.dispatch_batch_id
+      WHERE dbs.sample_id = s.id AND b.received_at IS NOT NULL
+      ORDER BY b.received_at DESC LIMIT 1
+    ) hub ON TRUE
   `;
 }
 
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'collect')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'collect')) return NextResponse.json({ error: 'Your role cannot collect samples.' }, { status: 403 });
     const body = sampleSchema.parse(await request.json());
     if (isDemoMode) {
       const sample = createSample(body, user);
@@ -45,20 +52,17 @@ export async function POST(request: Request) {
     }
 
     const patientRows = await query<any>(`SELECT id, center_id FROM patients WHERE id = $1 LIMIT 1`, [body.patientId]);
-    if (!patientRows.length) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
+    if (!patientRows.length) return NextResponse.json({ error: 'That patient could not be found.' }, { status: 404 });
     if (user.role === 'spoke' && patientRows[0].center_id !== user.centerId) {
-      return NextResponse.json({ error: 'Patient is outside your center' }, { status: 403 });
+      return NextResponse.json({ error: 'This patient belongs to another centre, so you cannot collect their sample.' }, { status: 403 });
     }
 
-    const prefix = `HPV-${user.centerCode || 'HPV'}-${dayCode()}-`;
-    const countRows = await query<any>(
-      `SELECT count(*)::int as count FROM samples WHERE center_id = $1 AND sample_id LIKE $2`,
-      [user.centerId, `${prefix}%`]
-    );
-    let sampleCode = '';
+    // Sequence allocation is atomic, so concurrent coordinators at the same spoke
+    // cannot be handed the same barcode. One retry covers the case where the
+    // sequence table was seeded behind an ID issued by the old scheme.
     let rows: any[] = [];
-    for (let attempt = 1; attempt <= 25; attempt += 1) {
-      sampleCode = sequentialSampleId(user.centerCode, (countRows[0]?.count || 0) + attempt);
+    for (let attempt = 0; attempt < 3 && !rows.length; attempt += 1) {
+      const sampleCode = await nextSampleId(user.centerId);
       try {
         rows = await query<any>(
           `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by)
@@ -66,20 +70,20 @@ export async function POST(request: Request) {
            RETURNING id`,
           [sampleCode, body.patientId, user.centerId, body.collectionMode, user.id]
         );
-        break;
       } catch (error: any) {
         if (!String(error?.message || '').includes('duplicate key')) throw error;
       }
     }
-    if (!rows.length) throw new Error('Could not generate a unique sample barcode. Try again.');
+    if (!rows.length) throw new AppError('Could not generate a sample barcode just now. Please try again.', 409);
 
     const sampleId = rows[0].id;
     const sampleRows = await query<any>(`${sampleSelect()} WHERE s.id = $1`, [sampleId]);
+    await recordStatusChange(user, sampleId, null, 'COLLECTED', `Collected at ${user.centerName || 'spoke'}`);
     await auditLog(user, 'SAMPLE_CREATED', 'sample', sampleId, { sampleId: sampleRows[0].sampleId, patientId: body.patientId });
     await outboxEvent('SAMPLE_COLLECTED', 'sample', sampleId, sampleRows[0]);
     return NextResponse.json({ sample: sampleRows[0] }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not create sample' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'samples');
   }
 }
 
@@ -93,7 +97,8 @@ export async function GET(request: Request) {
     const status = url.searchParams.get('status') || undefined;
     const q = url.searchParams.get('q') || undefined;
     const today = url.searchParams.get('today') === 'true';
-    if (isDemoMode) return NextResponse.json({ samples: listSamples(user, { id, ids, labPending, status, q, today }) });
+    const resulted = url.searchParams.get('resulted') === 'true';
+    if (isDemoMode) return NextResponse.json({ samples: listSamples(user, { id, ids, labPending, status, q, today, resulted }) });
 
     const params: any[] = [];
     let where = 'WHERE TRUE';
@@ -114,7 +119,10 @@ export async function GET(request: Request) {
       where += ` AND s.status = $${params.length}`;
     }
     if (today) {
-      where += ` AND date(s.collection_date) = current_date`;
+      where += ` AND ${istDate('s.collection_date')} = ${IST_TODAY}`;
+    }
+    if (resulted) {
+      where += ` AND lr.id IS NOT NULL`;
     }
     if (labPending) {
       where += ` AND s.status IN ('RECEIVED_AT_HUB','IN_PROCESS')`;
@@ -125,9 +133,14 @@ export async function GET(request: Request) {
       where += ` AND s.center_id = $${params.length}`;
     }
 
-    const samples = await query<any>(`${sampleSelect()} ${where} ORDER BY s.created_at DESC LIMIT 200`, params);
+    // Brief section 3.5: the lab works the queue oldest-first, so the longest
+    // waiting sample is reported first. Other views stay newest-first.
+    const order = labPending
+      ? 'ORDER BY hub.received_at ASC NULLS LAST, s.collection_date ASC'
+      : 'ORDER BY s.created_at DESC';
+    const samples = await query<any>(`${sampleSelect()} ${where} ${order} LIMIT 200`, params);
     return NextResponse.json({ samples });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'samples');
   }
 }

@@ -1,14 +1,16 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { searchPatients } from '@/lib/mock-store';
 import { hashIdentifier, normalizeAadhaar, normalizeAbha } from '@/lib/crypto';
+import { patientSearchSchema } from '@/lib/validators';
 
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = patientSearchSchema.parse(await request.json());
     if (isDemoMode) {
       const matches = searchPatients(body, user);
       await auditLog(user, 'PATIENT_SEARCH_DEMO', 'patient', null, { matchCount: matches.length });
@@ -70,7 +72,7 @@ export async function POST(request: Request) {
       textQueryProvided: Boolean(q)
     });
     return NextResponse.json({ matches });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'patients/search');
   }
 }

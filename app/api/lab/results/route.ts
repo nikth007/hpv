@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { errorResponse } from '@/lib/api-error';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createResult, listResults } from '@/lib/mock-store';
@@ -12,7 +13,7 @@ function isPositive(result: string) {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Only lab users can report results.' }, { status: 403 });
     const body = resultSchema.parse(await request.json());
     if (isDemoMode) return NextResponse.json({ result: createResult(body, user) }, { status: 201 });
 
@@ -23,10 +24,10 @@ export async function POST(request: Request) {
        LIMIT 1`,
       [body.sampleId]
     );
-    if (!sampleRows.length) return NextResponse.json({ error: 'Sample not found' }, { status: 404 });
+    if (!sampleRows.length) return NextResponse.json({ error: 'That sample barcode could not be found.' }, { status: 404 });
     const sample = sampleRows[0];
     if (!['RECEIVED_AT_HUB', 'IN_PROCESS', 'REPORTED', 'REFERRED'].includes(sample.status)) {
-      return NextResponse.json({ error: 'Sample must be received at hub before result entry' }, { status: 400 });
+      return NextResponse.json({ error: 'This sample has not been received at the hub yet, so a result cannot be entered.' }, { status: 400 });
     }
 
     const resultRows = await query<any>(
@@ -46,7 +47,9 @@ export async function POST(request: Request) {
       [sample.id, body.result, body.remarks || null, user.id]
     );
     const result = resultRows[0];
-    await query(`UPDATE samples SET status = $1, updated_at = now() WHERE id = $2`, [isPositive(body.result) ? 'REFERRED' : 'REPORTED', sample.id]);
+    const nextStatus = isPositive(body.result) ? 'REFERRED' : 'REPORTED';
+    await query(`UPDATE samples SET status = $1, updated_at = now() WHERE id = $2`, [nextStatus, sample.id]);
+    await recordStatusChange(user, sample.id, sample.status, nextStatus, `Result reported: ${body.result}`);
 
     if (isPositive(body.result)) {
       const existing = await query<any>(`SELECT id FROM referrals WHERE sample_id = $1 LIMIT 1`, [sample.id]);
@@ -66,8 +69,8 @@ export async function POST(request: Request) {
     await auditLog(user, 'RESULT_REPORTED', 'lab_result', result.id, { sampleId: sample.id, result: body.result });
     await outboxEvent('RESULT_REPORTED', 'sample', sample.id, { ...result, sampleCode: sample.sample_id });
     return NextResponse.json({ result }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'lab/results');
   }
 }
 
@@ -86,7 +89,8 @@ export async function GET(request: Request) {
     }
     if (q) {
       params.push(`%${q}%`);
-      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
+      // A woman phoning for her result gives a phone number, not a barcode.
+      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
     }
     if (resultFilter) {
       params.push(resultFilter);
@@ -97,6 +101,8 @@ export async function GET(request: Request) {
               r.sample_id as "sampleId",
               s.sample_id as "sampleCode",
               p.full_name as "patientName",
+              p.mobile,
+              p.patient_code as "patientCode",
               c.name as "centerName",
               r.result,
               r.remarks,
@@ -111,7 +117,7 @@ export async function GET(request: Request) {
       params
     );
     return NextResponse.json({ results });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'lab/results');
   }
 }

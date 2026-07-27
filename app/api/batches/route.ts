@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { errorResponse } from '@/lib/api-error';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { createBatch, listBatches } from '@/lib/mock-store';
 import { batchSchema } from '@/lib/validators';
-import { batchCode } from '@/lib/ids';
+import { nextBatchCode } from '@/lib/sequence';
 
 function batchSelect() {
   return `
@@ -46,43 +47,58 @@ function batchSelect() {
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'batch')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'batch')) return NextResponse.json({ error: 'Your role cannot create dispatch batches.' }, { status: 403 });
     const body = batchSchema.parse(await request.json());
-    if (isDemoMode) return NextResponse.json({ batch: createBatch(body, user) }, { status: 201 });
+    if (isDemoMode) return NextResponse.json(createBatch(body, user), { status: 201 });
 
     const hubRows = await query<any>(`SELECT id FROM centers WHERE center_type = 'hub' AND active = TRUE ORDER BY created_at LIMIT 1`);
     const hubId = hubRows[0]?.id;
-    if (!hubId) return NextResponse.json({ error: 'Hub center is not configured' }, { status: 400 });
+    if (!hubId) return NextResponse.json({ error: 'No hub centre is set up yet. Ask your administrator to add the IOG hub.' }, { status: 400 });
 
     const eligible = await query<any>(
       `SELECT id FROM samples WHERE id = ANY($1::uuid[]) AND status = 'COLLECTED' AND center_id = $2`,
       [body.sampleIds, user.centerId]
     );
-    if (!eligible.length) return NextResponse.json({ error: 'No eligible collected samples selected' }, { status: 400 });
+    if (!eligible.length) return NextResponse.json({ error: 'None of the selected samples are still waiting for dispatch. Refresh the list and try again.' }, { status: 400 });
+
+    // If a colleague dispatched some of these seconds earlier they are silently
+    // filtered out above. The coordinator must be told, not left to discover a
+    // 35-sample batch when they selected 40.
+    const skippedCount = body.sampleIds.length - eligible.length;
 
     const batchRows = await query<any>(
       `INSERT INTO dispatch_batches(batch_id, source_center_id, hub_center_id, status, sample_count, courier_name, dispatched_by)
        VALUES($1,$2,$3,'DISPATCHED',$4,$5,$6)
        RETURNING id`,
-      [batchCode(user.centerCode), user.centerId, hubId, eligible.length, body.courierName || null, user.id]
+      [await nextBatchCode(user.centerId), user.centerId, hubId, eligible.length, body.courierName || null, user.id]
     );
     const batchId = batchRows[0].id;
 
-    for (const row of eligible) {
-      await query(`INSERT INTO dispatch_batch_samples(dispatch_batch_id, sample_id) VALUES($1,$2)`, [batchId, row.id]);
-    }
-    await query(`UPDATE samples SET status = 'DISPATCHED', updated_at = now() WHERE id = ANY($1::uuid[])`, [eligible.map((row) => row.id)]);
+    const dispatchedIds = eligible.map((row) => row.id);
+    // One statement instead of one INSERT per sample: a 40-sample manifest was
+    // 40 sequential round trips.
+    await query(
+      `INSERT INTO dispatch_batch_samples(dispatch_batch_id, sample_id)
+       SELECT $1, id FROM unnest($2::uuid[]) AS id`,
+      [batchId, dispatchedIds]
+    );
+    await query(`UPDATE samples SET status = 'DISPATCHED', updated_at = now() WHERE id = ANY($1::uuid[])`, [dispatchedIds]);
+    await recordStatusChange(user, dispatchedIds, 'COLLECTED', 'DISPATCHED', `Dispatched to hub${body.courierName ? ` via ${body.courierName}` : ''}`);
 
     const batch = (await query<any>(
       `${batchSelect()} WHERE b.id = $1
        GROUP BY b.id, sc.name, hc.name`,
       [batchId]
     ))[0];
-    await auditLog(user, 'BATCH_DISPATCHED', 'dispatch_batch', batchId, { batchId: batch.batchId, sampleCount: eligible.length });
+    await auditLog(user, 'BATCH_DISPATCHED', 'dispatch_batch', batchId, {
+      batchId: batch.batchId,
+      sampleCount: eligible.length,
+      skippedCount
+    });
     await outboxEvent('BATCH_DISPATCHED', 'dispatch_batch', batchId, batch);
-    return NextResponse.json({ batch }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not create batch' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+    return NextResponse.json({ batch, requestedCount: body.sampleIds.length, skippedCount }, { status: 201 });
+  } catch (error) {
+    return errorResponse(error, 'batches');
   }
 }
 
@@ -120,7 +136,7 @@ export async function GET(request: Request) {
       params
     );
     return NextResponse.json({ batches });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 500 });
+  } catch (error) {
+    return errorResponse(error, 'batches');
   }
 }

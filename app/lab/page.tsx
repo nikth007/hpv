@@ -3,6 +3,8 @@
 import { FlaskConical, RefreshCcw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
+import { formatIstDate } from '@/lib/time';
 
 const resultOptions = [
   ['NEGATIVE', 'Negative'],
@@ -33,8 +35,8 @@ export default function LabPage() {
     const params = new URLSearchParams({ labPending: 'true' });
     if (q) params.set('q', q);
     const [sampleRes, resultRes] = await Promise.all([
-      fetch(`/api/samples?${params.toString()}`).then((r) => r.json()),
-      fetch('/api/lab/results').then((r) => r.json())
+      fetchJson(`/api/samples?${params.toString()}`).then((r) => r.data || {}),
+      fetchJson('/api/lab/results').then((r) => r.data || {})
     ]);
     setSamples(sampleRes.samples || []);
     setResults(resultRes.results || []);
@@ -44,13 +46,8 @@ export default function LabPage() {
 
   async function saveResult() {
     setMessage(null);
-    const res = await fetch('/api/lab/results', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sampleId, result, remarks })
-    });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Could not save result' });
+    const { ok, error } = await postJson('/api/lab/results', { sampleId, result, remarks });
+    if (!ok) return setMessage({ type: 'error', text: error });
     setMessage({ type: 'success', text: 'Result reported.' });
     setSampleId('');
     setRemarks('');
@@ -92,7 +89,7 @@ export default function LabPage() {
               <select className="select" value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
                 <option value="">Choose sample</option>
                 {samples.map((sample) => (
-                  <option key={sample.id} value={sample.id}>{sample.sampleId} / {sample.patientName} / {sample.centerName}</option>
+                  <option key={sample.id} value={sample.id}>{sample.sampleId} / {sample.patientName} / {sample.centerName}{sample.daysWaiting != null ? ` / waiting ${sample.daysWaiting}d` : ''}</option>
                 ))}
               </select>
             </div>
@@ -115,19 +112,25 @@ export default function LabPage() {
         </div>
         <div className="card">
           <h2>Pending samples</h2>
+          <p className="mini">Oldest first. Samples waiting more than 3 days are highlighted.</p>
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Sample</th><th>Patient</th><th>Center</th><th>Status</th></tr></thead>
+              <thead><tr><th>Sample</th><th>Patient</th><th>Center</th><th>Received</th><th>Days waiting</th></tr></thead>
               <tbody>
                 {samples.map((sample) => (
-                  <tr key={sample.id}>
+                  <tr key={sample.id} className={(sample.daysWaiting ?? 0) > 3 ? 'row-stale' : undefined}>
                     <td><strong>{sample.sampleId}</strong></td>
                     <td>{sample.patientName}</td>
                     <td>{sample.centerName}</td>
-                    <td><span className="badge">{statusLabel(sample.status)}</span></td>
+                    <td>{formatIstDate(sample.receivedAt)}</td>
+                    <td>
+                      {sample.daysWaiting === null || sample.daysWaiting === undefined
+                        ? '-'
+                        : <strong>{sample.daysWaiting}</strong>}
+                    </td>
                   </tr>
                 ))}
-                {!samples.length && <tr><td colSpan={4} className="mini">No samples pending result.</td></tr>}
+                {!samples.length && <tr><td colSpan={5} className="mini">No samples pending result.</td></tr>}
               </tbody>
             </table>
           </div>

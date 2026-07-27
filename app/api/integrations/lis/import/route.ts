@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDatabaseEnabled, query } from '@/lib/db';
+import { lisImportSchema } from '@/lib/validators';
 
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
-    const body = await request.json();
+    if (!roleCan(user, 'result')) return NextResponse.json({ error: 'Only lab users can import LIS results.' }, { status: 403 });
+    const body = lisImportSchema.parse(await request.json());
 
     if (isDatabaseEnabled) {
       await query(
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
       accepted: true,
       message: 'LIS result import is staged for future activation. MVP manual result entry remains the source of truth.'
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'integrations/lis/import');
   }
 }

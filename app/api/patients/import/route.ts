@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from '@/lib/crypto';
 import { isDemoMode, query } from '@/lib/db';
-import { patientCode } from '@/lib/ids';
+import { nextPatientCode } from '@/lib/sequence';
 import { createPatient } from '@/lib/mock-store';
 import { patientSchema } from '@/lib/validators';
 
@@ -62,7 +63,7 @@ async function duplicateFor(body: any, aadhaarHash: string | null, abhaHash: str
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!roleCan(user, 'register')) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
+    if (!roleCan(user, 'register')) return NextResponse.json({ error: 'Your role cannot register patients, so patient lists cannot be uploaded.' }, { status: 403 });
 
     const payload = await request.json();
     const rows = Array.isArray(payload?.patients) ? payload.patients : [];
@@ -119,7 +120,7 @@ export async function POST(request: Request) {
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
          RETURNING id`,
         [
-          patientCode(user.centerCode),
+          await nextPatientCode(user.centerId),
           body.fullName.trim(),
           body.dob || null,
           body.ageYears || null,
@@ -155,7 +156,7 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json(summary);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Could not import patients' }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'patients/import');
   }
 }

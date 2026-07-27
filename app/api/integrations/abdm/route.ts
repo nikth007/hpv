@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
+import { errorResponse } from '@/lib/api-error';
 import { auditLog } from '@/lib/audit';
 import { requireUser } from '@/lib/auth';
 import { isDatabaseEnabled, query } from '@/lib/db';
+import { abdmLinkSchema } from '@/lib/validators';
 
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    if (!['admin', 'hub'].includes(user.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 });
-    const body = await request.json();
+    if (!['admin', 'hub'].includes(user.role)) return NextResponse.json({ error: 'Only hub and admin users can stage ABDM activity.' }, { status: 403 });
+    const body = abdmLinkSchema.parse(await request.json());
 
     if (isDatabaseEnabled) {
       await query(
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
       accepted: true,
       message: 'ABDM/ABHA integration is prepared but not activated in this MVP.'
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'integrations/abdm');
   }
 }

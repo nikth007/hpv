@@ -75,6 +75,31 @@ export const sampleSchema = z.object({
   collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED')
 });
 
+// Phase 1 of the two-phase flow (brief section 3.2): the four things needed to
+// label a vial and move the queue. Everything else waits.
+export const quickRegisterSchema = z.object({
+  aadhaar: z.preprocess(
+    (value) => String(value ?? '').replace(/\D/g, ''),
+    z.string().regex(/^\d{12}$/, 'Aadhaar number must be 12 digits')
+  ),
+  fullName: requiredText('Patient name is required').pipe(z.string().min(2, 'Patient name is required')),
+  ageYears: z.coerce.number({ error: 'Age is required' }).int().min(15, 'Age must be 15 or more').max(120, 'Age must be 120 or less'),
+  mobile: z.preprocess(
+    (value) => String(value ?? '').replace(/\D/g, ''),
+    z.string().regex(/^\d{10}$/, 'Mobile number must be 10 digits')
+  ),
+  abhaNumber: optionalText,
+  collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED'),
+  consent: z.coerce.boolean().default(true)
+});
+
+// Phase 2: filled in later, never blocking the collection desk.
+export const clinicalDetailsSchema = z.object({
+  clinicalIndication: optionalText,
+  referringClinician: optionalText,
+  previousTestHistory: optionalText
+});
+
 export const batchSchema = z.object({
   sampleIds: z.array(z.string()).min(1),
   courierName: z.string().optional().nullable()
@@ -89,6 +114,38 @@ export const resultSchema = z.object({
 export const receiveBatchSchema = z.object({
   missingSampleIds: z.array(z.string()).default([]),
   damagedSampleIds: z.array(z.string()).default([])
+});
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD form');
+
+// /api/patients/search accepted a raw request body with no schema at all.
+export const patientSearchSchema = z.object({
+  q: optionalText,
+  fullName: optionalText,
+  aadhaar: optionalText,
+  abhaNumber: optionalText,
+  mobile: optionalText,
+  dob: optionalText
+});
+
+// Integration endpoints stage arbitrary payloads, but the envelope is checked.
+export const lisImportSchema = z.object({
+  results: z.array(z.record(z.string(), z.unknown())).max(1000).optional(),
+  source: optionalText
+}).passthrough();
+
+export const abdmLinkSchema = z.object({
+  patientId: optionalText,
+  abhaNumber: optionalText
+}).passthrough();
+
+export const reportQuerySchema = z.object({
+  tab: z.enum(['daily', 'results', 'followup', 'turnaround']).default('daily'),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'must be a month in YYYY-MM form').optional(),
+  centerId: z.string().optional(),
+  format: z.enum(['json', 'csv']).default('json')
 });
 
 export const referralUpdateSchema = z.object({

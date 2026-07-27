@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { auditLog, outboxEvent } from '@/lib/audit';
+import { errorResponse } from '@/lib/api-error';
+import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { receiveBatch } from '@/lib/mock-store';
@@ -11,13 +12,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!roleCan(user, 'receive')) return NextResponse.json({ error: 'Only hub users can receive batches' }, { status: 403 });
     const { id } = await params;
     const body = receiveBatchSchema.parse(await request.json().catch(() => ({})));
-    if (isDemoMode) return NextResponse.json({ batch: receiveBatch(id, body) });
+    if (isDemoMode) return NextResponse.json({ batch: receiveBatch(id, body, user) });
 
     const batchRows = await query<any>(
       `SELECT id, status FROM dispatch_batches WHERE id = $1 LIMIT 1`,
       [id]
     );
-    if (!batchRows.length) return NextResponse.json({ error: 'Batch not found' }, { status: 404 });
+    if (!batchRows.length) return NextResponse.json({ error: 'That dispatch batch could not be found.' }, { status: 404 });
     if (batchRows[0].status !== 'DISPATCHED') {
       return NextResponse.json({ error: 'This batch has already been received.' }, { status: 409 });
     }
@@ -26,7 +27,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       `SELECT sample_id as "sampleId" FROM dispatch_batch_samples WHERE dispatch_batch_id = $1`,
       [id]
     );
-    if (!links.length) return NextResponse.json({ error: 'Batch has no samples' }, { status: 404 });
+    if (!links.length) return NextResponse.json({ error: 'This dispatch batch has no samples listed against it.' }, { status: 404 });
 
     const missing = new Set(body.missingSampleIds);
     const damaged = new Set(body.damagedSampleIds);
@@ -53,6 +54,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
     }
 
+    const allIds = links.map((link) => link.sampleId);
+    const missingIds = allIds.filter((sampleId) => missing.has(sampleId));
+    const damagedIds = allIds.filter((sampleId) => !missing.has(sampleId) && damaged.has(sampleId));
+    const receivedIds = allIds.filter((sampleId) => !missing.has(sampleId) && !damaged.has(sampleId));
+
+    await recordStatusChange(user, receivedIds, 'DISPATCHED', 'RECEIVED_AT_HUB', 'Received at hub in good condition');
+    await recordStatusChange(user, damagedIds, 'DISPATCHED', 'RECEIVED_AT_HUB', 'Received at hub but marked damaged');
+    // A missing sample keeps status DISPATCHED for now, so MISSING_AT_HUB is a
+    // log-only marker recording that it was not present when the batch was
+    // opened. to_status is free text precisely so the trail can say this.
+    await recordStatusChange(user, missingIds, 'DISPATCHED', 'MISSING_AT_HUB', 'Listed on the manifest but not physically present at hub receipt');
+
     const status = body.missingSampleIds.length || body.damagedSampleIds.length ? 'PARTIALLY_RECEIVED' : 'RECEIVED';
     const updatedBatchRows = await query<any>(
       `UPDATE dispatch_batches
@@ -61,7 +74,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
        RETURNING id, batch_id as "batchId", status, received_at as "receivedAt"`,
       [status, user.id, id]
     );
-    if (!updatedBatchRows.length) return NextResponse.json({ error: 'Batch not found' }, { status: 404 });
+    if (!updatedBatchRows.length) return NextResponse.json({ error: 'That dispatch batch could not be found.' }, { status: 404 });
 
     await auditLog(user, 'BATCH_RECEIVED', 'dispatch_batch', id, {
       status,
@@ -70,7 +83,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     await outboxEvent('BATCH_RECEIVED', 'dispatch_batch', id, updatedBatchRows[0]);
     return NextResponse.json({ batch: updatedBatchRows[0] });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.message === 'Unauthorized' ? 401 : 400 });
+  } catch (error) {
+    return errorResponse(error, 'batches/[id]/receive');
   }
 }

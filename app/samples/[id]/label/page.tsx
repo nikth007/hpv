@@ -1,60 +1,52 @@
 'use client';
 
-import JsBarcode from 'jsbarcode';
-import { Printer } from 'lucide-react';
+import { History, Printer } from 'lucide-react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import SampleLabel from '@/components/SampleLabel';
+import { fetchJson } from '@/lib/fetch-json';
 
 export default function LabelPage() {
   const params = useParams<{ id: string }>();
   const [sample, setSample] = useState<any>(null);
   const [error, setError] = useState('');
-  const barcodeRef = useRef<SVGSVGElement | null>(null);
+  const [size, setSize] = useState<'thermal' | 'a4'>('thermal');
 
   useEffect(() => {
-    fetch(`/api/samples?id=${encodeURIComponent(params.id)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else setSample(data.samples?.[0] || null);
-      });
+    fetchJson(`/api/samples?id=${encodeURIComponent(params.id)}`).then(({ ok, data, error: err }) => {
+      if (!ok) setError(err || 'This label could not be loaded.');
+      else if (!data.samples?.length) setError('That sample could not be found.');
+      else setSample(data.samples[0]);
+    });
   }, [params.id]);
 
-  useEffect(() => {
-    if (sample?.sampleId && barcodeRef.current) {
-      JsBarcode(barcodeRef.current, sample.sampleId, {
-        format: 'CODE128',
-        width: 2,
-        height: 58,
-        displayValue: false,
-        margin: 0
-      });
-    }
-  }, [sample?.sampleId]);
-
   return (
-    <>
+    <div className={`labels-page label-size-${size}`}>
       <PageHeader
         kicker="Barcode label"
         title="Print sample label"
-        right={<button className="btn" onClick={() => window.print()}><Printer size={18} aria-hidden="true" />Print</button>}
-      />
-      {error && <div className="toast error">{error}</div>}
-      {!sample && !error && <div className="card">Loading label...</div>}
-      {sample && (
-        <div className="card">
-          <div className="label-sheet">
-            <strong>HPV DNA SCREENING</strong>
-            <svg ref={barcodeRef} aria-label={`Barcode ${sample.sampleId}`} />
-            <div className="barcode">{sample.sampleId}</div>
-            <div>Patient: {sample.patientName}</div>
-            <div>Masked ID: Aadhaar ****{sample.aadhaarLast4 || 'NA'}</div>
-            <div>Center: {sample.centerName}</div>
-            <div>Collected: {sample.collectionDate ? new Date(sample.collectionDate).toLocaleString() : '-'}</div>
+        right={
+          <div className="actions no-print">
+            <select className="select" value={size} onChange={(e) => setSize(e.target.value as 'thermal' | 'a4')} style={{ width: 220 }}>
+              <option value="thermal">Thermal roll (50 x 25 mm)</option>
+              <option value="a4">A4 sheet</option>
+            </select>
+            <Link className="btn secondary" href={`/samples/${params.id}/history`}>
+              <History size={18} aria-hidden="true" />Trail
+            </Link>
+            <button className="btn" onClick={() => window.print()}><Printer size={18} aria-hidden="true" />Print</button>
           </div>
+        }
+      />
+      {error && <div className="toast error no-print">{error}</div>}
+      {!sample && !error && <div className="card no-print">Loading label...</div>}
+      {sample && (
+        <div className="label-grid">
+          <SampleLabel sample={sample} />
         </div>
       )}
-    </>
+    </div>
   );
 }

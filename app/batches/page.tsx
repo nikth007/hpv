@@ -1,11 +1,26 @@
 'use client';
 
+import JsBarcode from 'jsbarcode';
 import { ClipboardList, Printer, RefreshCcw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import { fetchJson, postJson } from '@/lib/fetch-json';
+import { formatIstDateTime } from '@/lib/time';
 
 function statusLabel(value?: string) {
   return value ? value.replaceAll('_', ' ') : '-';
+}
+
+// The hub scans this to open the right batch on the receipt screen.
+function BatchBarcode({ value }: { value?: string }) {
+  const ref = useRef<SVGSVGElement | null>(null);
+  useEffect(() => {
+    if (value && ref.current) {
+      JsBarcode(ref.current, value, { format: 'CODE128', width: 1.6, height: 42, displayValue: false, margin: 0 });
+    }
+  }, [value]);
+  if (!value) return null;
+  return <svg ref={ref} aria-label={`Batch barcode ${value}`} />;
 }
 
 export default function BatchesPage() {
@@ -14,7 +29,7 @@ export default function BatchesPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [courierName, setCourierName] = useState('');
   const [q, setQ] = useState('');
-  const [todayOnly, setTodayOnly] = useState(true);
+  const [todayOnly, setTodayOnly] = useState(false);
   const [message, setMessage] = useState<any>(null);
   const [activeBatch, setActiveBatch] = useState<any>(null);
 
@@ -23,8 +38,8 @@ export default function BatchesPage() {
     if (q) sampleParams.set('q', q);
     if (todayOnly) sampleParams.set('today', 'true');
     const [sampleRes, batchRes] = await Promise.all([
-      fetch(`/api/samples?${sampleParams.toString()}`).then((r) => r.json()),
-      fetch('/api/batches').then((r) => r.json())
+      fetchJson(`/api/samples?${sampleParams.toString()}`).then((r) => r.data || {}),
+      fetchJson('/api/batches').then((r) => r.data || {})
     ]);
     setSamples(sampleRes.samples || []);
     setBatches(batchRes.batches || []);
@@ -48,14 +63,14 @@ export default function BatchesPage() {
 
   async function createBatch() {
     setMessage(null);
-    const res = await fetch('/api/batches', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sampleIds: selected, courierName })
+    const { ok, data, error } = await postJson('/api/batches', { sampleIds: selected, courierName });
+    if (!ok) return setMessage({ type: 'error', text: error });
+    setMessage({
+      type: data.skippedCount ? 'error' : 'success',
+      text: data.skippedCount
+        ? `Batch ${data.batch.batchId} dispatched with ${data.batch.sampleCount} samples. ${data.skippedCount} of the ${data.requestedCount} you selected were already dispatched by someone else and were left out.`
+        : `Batch dispatched: ${data.batch.batchId} (${data.batch.sampleCount} samples)`
     });
-    const data = await res.json();
-    if (!res.ok) return setMessage({ type: 'error', text: data.error || 'Batch failed' });
-    setMessage({ type: 'success', text: `Batch dispatched: ${data.batch.batchId}` });
     setActiveBatch(data.batch);
     setSelected([]);
     setCourierName('');
@@ -147,28 +162,46 @@ export default function BatchesPage() {
             <h2 style={{ margin: 0 }}>Dispatch manifest</h2>
             <button className="btn" onClick={() => window.print()}><Printer size={18} aria-hidden="true" />Print / save PDF</button>
           </div>
-          <div className="grid two" style={{ marginBottom: 12 }}>
-            <div><strong>Batch:</strong> {activeBatch.batchId}</div>
-            <div><strong>Source:</strong> {activeBatch.sourceCenterName}</div>
-            <div><strong>Samples:</strong> {activeBatch.sampleCount}</div>
-            <div><strong>Dispatched:</strong> {activeBatch.dispatchedAt ? new Date(activeBatch.dispatchedAt).toLocaleString() : '-'}</div>
-            <div><strong>Courier:</strong> {activeBatch.courierName || '-'}</div>
-            <div><strong>Status:</strong> {statusLabel(activeBatch.status)}</div>
+
+          {/* This sheet travels in the box with the physical samples, so it
+              carries a scannable batch barcode and a handover signature block. */}
+          <div className="manifest-head">
+            <div>
+              <div className="kicker">HPV DNA screening programme</div>
+              <h3 style={{ margin: '4px 0 2px', fontSize: 20 }}>Dispatch manifest</h3>
+              <div className="mini">{activeBatch.sourceCenterName} &rarr; {activeBatch.hubCenterName || 'IOG Hospital, Egmore'}</div>
+            </div>
+            <BatchBarcode value={activeBatch.batchId} />
           </div>
+
+          <div className="grid two manifest-meta">
+            <div><strong>Batch ID:</strong> {activeBatch.batchId}</div>
+            <div><strong>Samples in this batch:</strong> {activeBatch.sampleCount}</div>
+            <div><strong>Dispatched:</strong> {formatIstDateTime(activeBatch.dispatchedAt)} IST</div>
+            <div><strong>Courier / handover:</strong> {activeBatch.courierName || '-'}</div>
+          </div>
+
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Sample</th><th>Patient</th><th>Status</th><th>Received</th></tr></thead>
+              <thead><tr><th>#</th><th>Sample barcode</th><th>Patient</th><th>Received at hub</th></tr></thead>
               <tbody>
-                {(activeBatch.samples || []).map((row: any) => (
+                {(activeBatch.samples || []).map((row: any, index: number) => (
                   <tr key={row.id || row.sampleId}>
+                    <td>{index + 1}</td>
                     <td><strong>{row.sample?.sampleId || row.sampleId}</strong></td>
                     <td>{row.sample?.patientName || row.patientName || '-'}</td>
-                    <td>{statusLabel(row.sample?.status || row.status)}</td>
-                    <td>{statusLabel(row.receiveStatus)}</td>
+                    <td className="mini">{row.receiveStatus === 'PENDING' ? '\u2610' : statusLabel(row.receiveStatus)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <div className="manifest-signoff">
+            <div><span>Packed by (spoke)</span><div className="sig-line" /></div>
+            <div><span>Handed to courier</span><div className="sig-line" /></div>
+            <div><span>Received at hub</span><div className="sig-line" /></div>
+            <div><span>Date / time</span><div className="sig-line" /></div>
           </div>
         </div>
       )}
