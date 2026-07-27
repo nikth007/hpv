@@ -9,3 +9,8 @@ dist
 coverage
 .vercel
 *.tsbuildinfo
+
+# This project's lockfile is pnpm-lock.yaml. `npm install` (which CI runs)
+# generates package-lock.json as a side effect; committing it would leave two
+# competing lockfiles.
+package-lock.json
