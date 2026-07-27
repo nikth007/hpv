@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     const user = await requireUser();
     if (!roleCan(user, 'batch')) return NextResponse.json({ error: 'Your role cannot create dispatch batches.' }, { status: 403 });
     const body = batchSchema.parse(await request.json());
-    if (isDemoMode) return NextResponse.json({ batch: createBatch(body, user) }, { status: 201 });
+    if (isDemoMode) return NextResponse.json(createBatch(body, user), { status: 201 });
 
     const hubRows = await query<any>(`SELECT id FROM centers WHERE center_type = 'hub' AND active = TRUE ORDER BY created_at LIMIT 1`);
     const hubId = hubRows[0]?.id;
@@ -61,6 +61,11 @@ export async function POST(request: Request) {
     );
     if (!eligible.length) return NextResponse.json({ error: 'None of the selected samples are still waiting for dispatch. Refresh the list and try again.' }, { status: 400 });
 
+    // If a colleague dispatched some of these seconds earlier they are silently
+    // filtered out above. The coordinator must be told, not left to discover a
+    // 35-sample batch when they selected 40.
+    const skippedCount = body.sampleIds.length - eligible.length;
+
     const batchRows = await query<any>(
       `INSERT INTO dispatch_batches(batch_id, source_center_id, hub_center_id, status, sample_count, courier_name, dispatched_by)
        VALUES($1,$2,$3,'DISPATCHED',$4,$5,$6)
@@ -69,10 +74,14 @@ export async function POST(request: Request) {
     );
     const batchId = batchRows[0].id;
 
-    for (const row of eligible) {
-      await query(`INSERT INTO dispatch_batch_samples(dispatch_batch_id, sample_id) VALUES($1,$2)`, [batchId, row.id]);
-    }
     const dispatchedIds = eligible.map((row) => row.id);
+    // One statement instead of one INSERT per sample: a 40-sample manifest was
+    // 40 sequential round trips.
+    await query(
+      `INSERT INTO dispatch_batch_samples(dispatch_batch_id, sample_id)
+       SELECT $1, id FROM unnest($2::uuid[]) AS id`,
+      [batchId, dispatchedIds]
+    );
     await query(`UPDATE samples SET status = 'DISPATCHED', updated_at = now() WHERE id = ANY($1::uuid[])`, [dispatchedIds]);
     await recordStatusChange(user, dispatchedIds, 'COLLECTED', 'DISPATCHED', `Dispatched to hub${body.courierName ? ` via ${body.courierName}` : ''}`);
 
@@ -81,9 +90,13 @@ export async function POST(request: Request) {
        GROUP BY b.id, sc.name, hc.name`,
       [batchId]
     ))[0];
-    await auditLog(user, 'BATCH_DISPATCHED', 'dispatch_batch', batchId, { batchId: batch.batchId, sampleCount: eligible.length });
+    await auditLog(user, 'BATCH_DISPATCHED', 'dispatch_batch', batchId, {
+      batchId: batch.batchId,
+      sampleCount: eligible.length,
+      skippedCount
+    });
     await outboxEvent('BATCH_DISPATCHED', 'dispatch_batch', batchId, batch);
-    return NextResponse.json({ batch }, { status: 201 });
+    return NextResponse.json({ batch, requestedCount: body.sampleIds.length, skippedCount }, { status: 201 });
   } catch (error) {
     return errorResponse(error, 'batches');
   }

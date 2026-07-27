@@ -326,12 +326,13 @@ export function createBatch(input: any, user: SessionUser) {
     createdAt: new Date().toISOString()
   };
   store.__hpvBatches!.push(batch);
+  const skippedCount = sampleIds.length - samples.length;
   for (const s of samples) {
     logStatus(user, s.id, s.status, 'DISPATCHED', `Dispatched to hub${input.courierName ? ` via ${input.courierName}` : ''}`);
     s.status = 'DISPATCHED';
     store.__hpvBatchSamples!.push({ batchId: batch.id, sampleId: s.id, receiveStatus: 'PENDING' });
   }
-  return batch;
+  return { batch, requestedCount: sampleIds.length, skippedCount };
 }
 
 export function listBatches(user: SessionUser, options: { receivePending?: boolean } = {}) {
