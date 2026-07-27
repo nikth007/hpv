@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Batch, Center, LabResult, Patient, Referral, Sample, SessionUser } from './types';
 import { batchCode, patientCode, sampleId as formatSampleId, istDateCode, scopeFor, shortCodeFor } from './ids';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
-import { isIstToday, istDayKey } from './time';
+import { formatIstDate, isIstToday, istDayKey } from './time';
 import { AppError } from './api-error';
 
 export const demoCenters: Center[] = [
@@ -56,6 +56,7 @@ const store = globalThis as typeof globalThis & {
   __hpvReferrals?: Referral[];
   __hpvSequences?: Record<string, number>;
   __hpvStatusLog?: StatusLogEntry[];
+  __hpvPatientLinks?: Array<{ patientId: string; linkedPatientId: string }>;
 };
 
 store.__hpvPatients ??= [];
@@ -66,6 +67,7 @@ store.__hpvResults ??= [];
 store.__hpvReferrals ??= [];
 store.__hpvSequences ??= {};
 store.__hpvStatusLog ??= [];
+store.__hpvPatientLinks ??= [];
 
 // Demo-mode mirror of sample_status_log. Insert-only, like the table.
 function logStatus(user: SessionUser | null, sampleId: string, fromStatus: string | null, toStatus: string, notes?: string) {
@@ -604,27 +606,57 @@ export function demoReport(tab: string, range: { from: string; to: string }, cen
 }
 
 // Demo-mode equivalent of POST /api/patients/quick.
+// Mirrors lib/duplicates.ts: block a repeat at the same centre inside 30 days,
+// reuse the record for a later round, link across centres.
 export function quickRegister(input: any, user: SessionUser) {
   const aadhaar = normalizeAadhaar(input.aadhaar);
   const abha = normalizeAbha(input.abhaNumber);
   const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
-  const existing = store.__hpvPatients!.find((p) => aadhaarHash && p.aadhaarHash === aadhaarHash);
-  if (existing) {
-    const last = store.__hpvSamples!.filter((s) => s.patientId === existing.id).slice(-1)[0];
+  const abhaHash = abha ? hashIdentifier(abha) : null;
+  const matches = store.__hpvPatients!.filter(
+    (p) => (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash)
+  );
+  const center = getCenter(user.centerId);
+  const lastSampleFor = (id: string) => store.__hpvSamples!.filter((s) => s.patientId === id).slice(-1)[0];
+  const summarise = (p: InternalPatient) => {
+    const last = lastSampleFor(p.id);
+    const sameCenter = p.centerId === user.centerId;
+    const days = last ? Math.floor((Date.now() - Date.parse(last.collectionDate)) / 86400000) : null;
     return {
-      duplicate: {
-        patientCode: existing.patientCode,
-        fullName: existing.centerId === user.centerId ? existing.fullName : undefined,
-        centerName: existing.centerName,
-        sameCenter: existing.centerId === user.centerId,
-        lastSampleId: last?.sampleId,
-        lastCollectionDate: last?.collectionDate
-      }
+      patientId: p.id,
+      patientCode: p.patientCode,
+      fullName: sameCenter || user.role !== 'spoke' ? p.fullName : undefined,
+      centerName: p.centerName,
+      sameCenter,
+      lastSampleId: last?.sampleId,
+      lastCollectionDate: last?.collectionDate,
+      daysSinceLastSample: days
     };
+  };
+
+  const sameCenterMatch = matches.find((p) => p.centerId === user.centerId);
+  let reusePatient: InternalPatient | undefined;
+  let notice: string | null = null;
+  let linkTo: InternalPatient | undefined;
+
+  if (sameCenterMatch) {
+    const match = summarise(sameCenterMatch);
+    const days = match.daysSinceLastSample;
+    if (days !== null && days < 30) {
+      const when = match.lastCollectionDate ? formatIstDate(match.lastCollectionDate) : 'recently';
+      return {
+        duplicate: match,
+        blockMessage: `This person was already registered here ${days} day${days === 1 ? '' : 's'} ago. Sample ${match.lastSampleId} was collected on ${when}.`
+      };
+    }
+    reusePatient = sameCenterMatch;
+    notice = `Existing patient ${sameCenterMatch.patientCode} reused \u2014 last screened ${days ?? 'over 30'} days ago.`;
+  } else if (matches.length) {
+    linkTo = matches[0];
+    notice = `This person is also registered at ${matches[0].centerName || 'another centre'}. The records have been linked.`;
   }
 
-  const center = getCenter(user.centerId);
-  const patient: InternalPatient = {
+  const patient: InternalPatient = reusePatient || {
     id: randomUUID(),
     patientCode: patientCode(shortCodeFor(center?.code, center?.shortCode), demoSequence('patient', user.centerId)),
     fullName: input.fullName,
@@ -634,12 +666,16 @@ export function quickRegister(input: any, user: SessionUser) {
     aadhaarLast4: aadhaar ? aadhaar.slice(-4) : undefined,
     abhaNumber: abha ? maskAbha(abha) || undefined : undefined,
     aadhaarHash,
-    abhaHash: abha ? hashIdentifier(abha) : null,
+    abhaHash,
     centerId: user.centerId || undefined,
     centerName: center?.name,
     createdAt: new Date().toISOString()
   };
-  store.__hpvPatients!.push(patient);
+  if (!reusePatient) store.__hpvPatients!.push(patient);
+  if (linkTo) {
+    store.__hpvPatientLinks!.push({ patientId: patient.id, linkedPatientId: linkTo.id });
+    store.__hpvPatientLinks!.push({ patientId: linkTo.id, linkedPatientId: patient.id });
+  }
 
   const sample: Sample = {
     id: randomUUID(),
@@ -657,7 +693,7 @@ export function quickRegister(input: any, user: SessionUser) {
   store.__hpvSamples!.push(sample);
   logStatus(user, sample.id, null, 'COLLECTED', `Collected at ${center?.name || 'spoke'}`);
 
-  return { patient: patientPublic(patient), sample };
+  return { patient: patientPublic(patient), sample, notice };
 }
 
 export function updateClinicalDetails(user: SessionUser, id: string, input: any) {

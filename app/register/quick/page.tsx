@@ -99,6 +99,8 @@ export default function QuickRegisterPage() {
           }
         />
 
+        {created.notice && <div className="toast no-print" style={{ marginBottom: 14 }}>{created.notice}</div>}
+
         <div className="card">
           <div className="label-sheet">
             <strong>HPV DNA SCREENING</strong>
@@ -204,7 +206,7 @@ export default function QuickRegisterPage() {
           {error && <div className="toast error">{error}</div>}
           {duplicate && (
             <div className="toast error">
-              <strong>Already registered{duplicate.sameCenter ? ' at this centre' : ` at ${duplicate.centerName}`}.</strong>
+              <strong>Already registered at this centre.</strong>
               <div className="mini" style={{ marginTop: 6 }}>
                 {duplicate.fullName ? `${duplicate.fullName} / ` : ''}{duplicate.patientCode}
                 {duplicate.lastSampleId && <> · last sample {duplicate.lastSampleId} on {formatIstDate(duplicate.lastCollectionDate)}</>}

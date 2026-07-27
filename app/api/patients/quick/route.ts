@@ -4,6 +4,7 @@ import { auditLog, outboxEvent, recordStatusChange } from '@/lib/audit';
 import { requireUser, roleCan } from '@/lib/auth';
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from '@/lib/crypto';
 import { isDemoMode, query } from '@/lib/db';
+import { decideDuplicate, linkPatients } from '@/lib/duplicates';
 import { quickRegister } from '@/lib/mock-store';
 import { nextPatientCode, nextSampleId } from '@/lib/sequence';
 import { quickRegisterSchema } from '@/lib/validators';
@@ -24,11 +25,8 @@ export async function POST(request: Request) {
 
     if (isDemoMode) {
       const result = quickRegister(body, user);
-      if ('duplicate' in result && result.duplicate) {
-        return NextResponse.json(
-          { error: 'This Aadhaar is already registered.', duplicate: result.duplicate },
-          { status: 409 }
-        );
+      if ('blockMessage' in result && result.blockMessage) {
+        return NextResponse.json({ error: result.blockMessage, duplicate: result.duplicate }, { status: 409 });
       }
       return NextResponse.json(result, { status: 201 });
     }
@@ -38,54 +36,53 @@ export async function POST(request: Request) {
     const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
     const abhaHash = abha ? hashIdentifier(abha) : null;
 
-    const existing = await query<any>(
-      `SELECT p.id,
-              p.patient_code as "patientCode",
-              p.full_name as "fullName",
-              p.center_id as "centerId",
-              c.name as "centerName",
-              (SELECT s.sample_id FROM samples s WHERE s.patient_id = p.id ORDER BY s.collection_date DESC LIMIT 1) as "lastSampleId",
-              (SELECT s.collection_date FROM samples s WHERE s.patient_id = p.id ORDER BY s.collection_date DESC LIMIT 1) as "lastCollectionDate"
-       FROM patients p
-       LEFT JOIN patient_identifiers pi ON pi.patient_id = p.id
-       LEFT JOIN centers c ON c.id = p.center_id
-       WHERE pi.aadhaar_hash = $1
-       LIMIT 1`,
-      [aadhaarHash]
-    );
+    const decision = await decideDuplicate(user, aadhaarHash, abhaHash);
 
-    if (existing.length) {
-      const match = existing[0];
-      await auditLog(user, 'QUICK_REGISTER_DUPLICATE', 'patient', match.id, { centerId: user.centerId });
-      return NextResponse.json(
-        {
-          error: 'This Aadhaar is already registered.',
-          duplicate: {
-            patientCode: match.patientCode,
-            fullName: match.centerId === user.centerId ? match.fullName : undefined,
-            centerName: match.centerName,
-            sameCenter: match.centerId === user.centerId,
-            lastSampleId: match.lastSampleId,
-            lastCollectionDate: match.lastCollectionDate
-          }
-        },
-        { status: 409 }
-      );
+    if (decision.action === 'BLOCK') {
+      await auditLog(user, 'QUICK_REGISTER_BLOCKED_DUPLICATE', 'patient', decision.match.patientId, {
+        daysSinceLastSample: decision.match.daysSinceLastSample
+      });
+      return NextResponse.json({ error: decision.message, duplicate: decision.match }, { status: 409 });
     }
 
-    const patientRows = await query<any>(
-      `INSERT INTO patients(patient_code, full_name, age_years, gender, mobile, center_id, consent, created_by)
-       VALUES($1,$2,$3,'female',$4,$5,$6,$7)
-       RETURNING id, patient_code as "patientCode", full_name as "fullName"`,
-      [await nextPatientCode(user.centerId), body.fullName.trim(), body.ageYears, body.mobile, user.centerId, body.consent, user.id]
-    );
-    const patient = patientRows[0];
+    let patient: any;
+    let notice: string | null = null;
 
-    await query(
-      `INSERT INTO patient_identifiers(patient_id, aadhaar_hash, aadhaar_last4, abha_hash, abha_number)
-       VALUES($1,$2,$3,$4,$5)`,
-      [patient.id, aadhaarHash, aadhaar ? aadhaar.slice(-4) : null, abhaHash, abha ? maskAbha(abha) : null]
-    );
+    if (decision.action === 'REUSE') {
+      // A later screening round for someone this centre already holds: add the
+      // sample to the existing record rather than creating a second patient.
+      const rows = await query<any>(
+        `SELECT id, patient_code as "patientCode", full_name as "fullName" FROM patients WHERE id = $1`,
+        [decision.patientId]
+      );
+      patient = rows[0];
+      notice = `Existing patient ${patient.patientCode} reused — last screened ${decision.match.daysSinceLastSample ?? 'over 30'} days ago.`;
+    } else {
+      const patientRows = await query<any>(
+        `INSERT INTO patients(patient_code, full_name, age_years, gender, mobile, center_id, consent, created_by)
+         VALUES($1,$2,$3,'female',$4,$5,$6,$7)
+         RETURNING id, patient_code as "patientCode", full_name as "fullName"`,
+        [await nextPatientCode(user.centerId), body.fullName.trim(), body.ageYears, body.mobile, user.centerId, body.consent, user.id]
+      );
+      patient = patientRows[0];
+
+      await query(
+        `INSERT INTO patient_identifiers(patient_id, aadhaar_hash, aadhaar_last4, abha_hash, abha_number)
+         VALUES($1,$2,$3,$4,$5)`,
+        [patient.id, aadhaarHash, aadhaar ? aadhaar.slice(-4) : null, abhaHash, abha ? maskAbha(abha) : null]
+      );
+
+      if (decision.action === 'LINK') {
+        // Registered before at another spoke: allowed, but the two records are
+        // linked so follow-up at either site can see the other's history.
+        await linkPatients(user, patient.id, decision.match.patientId);
+        await auditLog(user, 'PATIENT_LINKED_ACROSS_CENTERS', 'patient', patient.id, {
+          linkedPatientId: decision.match.patientId,
+          otherCenterId: decision.match.centerId
+        });
+        notice = `This person is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`;
+      }
+    }
 
     const sampleRows = await query<any>(
       `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by)
@@ -106,6 +103,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         patient,
+        notice,
         sample: {
           ...sample,
           patientName: patient.fullName,

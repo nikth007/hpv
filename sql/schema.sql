@@ -60,8 +60,11 @@ CREATE TABLE IF NOT EXISTS patient_identifiers (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_patient_identifiers_aadhaar_hash ON patient_identifiers(aadhaar_hash) WHERE aadhaar_hash IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_patient_identifiers_abha_hash ON patient_identifiers(abha_hash) WHERE abha_hash IS NOT NULL;
+-- Deliberately NOT unique: the same woman may be registered at a second spoke,
+-- and rescreened in a later round. Duplicate policy lives in the application
+-- (brief section 4.1) -- see sql/migrations/004.
+CREATE INDEX IF NOT EXISTS idx_patient_identifiers_aadhaar_hash ON patient_identifiers(aadhaar_hash) WHERE aadhaar_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_patient_identifiers_abha_hash ON patient_identifiers(abha_hash) WHERE abha_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_patient_identifiers_abha_number ON patient_identifiers(abha_number);
 
 CREATE TABLE IF NOT EXISTS samples (
@@ -187,6 +190,20 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_events_status ON outbox_events(status);
 CREATE INDEX IF NOT EXISTS idx_outbox_events_event_type ON outbox_events(event_type);
+
+-- Links between patient records that share an identifier across centres.
+-- See sql/migrations/004_duplicate_rules_and_patient_links.sql.
+CREATE TABLE IF NOT EXISTS patient_links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  linked_patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  link_reason TEXT NOT NULL DEFAULT 'SAME_IDENTIFIER_DIFFERENT_CENTER',
+  created_by UUID REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (patient_id, linked_patient_id),
+  CHECK (patient_id <> linked_patient_id)
+);
+CREATE INDEX IF NOT EXISTS idx_patient_links_patient_id ON patient_links(patient_id);
 
 -- Immutable per-sample status transition log. See
 -- sql/migrations/002_sample_status_log.sql for the immutability rules.
