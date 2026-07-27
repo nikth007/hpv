@@ -26,10 +26,19 @@ Register or find patient -> collect sample -> create dispatch batch -> hub recei
 
 ## Next Implementation Tasks
 
-- Add user management CRUD under `/admin`.
-- Add forced password change after first login.
-- Add CSV exports for daily sample, batch, result, and referral reports.
-- Add scanner-friendly bulk hub receipt.
-- Add result PDF generation.
-- Add HIS/LIS/ABDM integration workers that consume `outbox_events`.
-- Add automated tests for dedupe, role scoping, and status transitions.
+See `docs/enhancement-plan.md` for the full prioritised list and
+`docs/delivery-log.md` for what has already shipped. Outstanding:
+
+- Hub receipt: wrap in a transaction, set-based updates, and give missing
+  samples a terminal status instead of leaving them DISPATCHED forever.
+- Notify the spoke when a result lands (`samples.result_seen_at`).
+- Wrap remaining multi-write paths in transactions.
+- Apply IST display formatting to the last few timestamp render sites.
+- Bulk import: preview before insert, and chunk the commit (it currently does
+  ~4 sequential round trips per row and will time out on a large file).
+- User management CRUD under `/admin`, which is still a static page.
+- Forced password change after first login.
+- Result PDF generation.
+- A worker that consumes `outbox_events` (nothing reads them today).
+- Offline PWA for low-connectivity spokes.
+- Automated tests for dedupe, role scoping, and status transitions.

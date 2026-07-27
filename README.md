@@ -128,6 +128,14 @@ npm run db:seed
 npm run seed:demo-1000
 ```
 
+## Documentation
+
+- `docs/audit-phase1.md` - codebase audit: inventory, data model, failure
+  points at 120 samples/day/spoke, reporting gaps.
+- `docs/enhancement-plan.md` - prioritised enhancement plan.
+- `docs/delivery-log.md` - what has shipped, what has not, and known limits.
+- `docs/architecture.md` - runtime, data model, identifiers, duplicate policy.
+
 ## Post-Deployment Testing Checklist
 
 1. Login as `admin`, `hub`, `lab`, `stanley`, `kmc`, `kgh`, and `phc`.
@@ -135,14 +143,23 @@ npm run seed:demo-1000
 3. Register a new patient with Aadhaar and confirm only last four digits appear.
 4. Try registering the same Aadhaar again and confirm duplicate warning.
 5. Register or search a patient using ABHA and confirm masked ABHA display.
-6. Collect a sample and print the barcode label.
-7. Create a dispatch batch and print/save the manifest as PDF.
+6. Register a patient through `/register/quick` and confirm the barcode label
+   appears immediately, then print it (thermal 50x25mm or A4).
+7. Print bulk labels from `/samples/labels` and confirm each carries a
+   scannable barcode.
+8. Create a dispatch batch and print/save the manifest as PDF; confirm it shows
+   the batch barcode and the handover signature blocks.
 8. Login as `hub`, open incoming batch, mark one sample damaged, and receive.
 9. Login as `lab`, report Negative for one sample.
 10. Report Positive HPV 16 for another sample and confirm referral creation.
 11. Update referral status through `PENDING_CONTACT`, `CONTACTED`, `APPOINTMENT_GIVEN`, `VISITED`, and `COMPLETED`.
-12. Check dashboard totals: collected, dispatched, received, pending result, reported, positives, referral pending.
-13. Confirm `audit_logs` and `outbox_events` have rows for sensitive actions.
+12. Check the spoke dashboard shows five live counts for today.
+13. Open a sample's trail and confirm every status change is listed with who
+    did it; confirm the log cannot be edited.
+14. Open `/reports` as `hub` and check all four tabs plus CSV export; confirm
+    `stanley` and `lab` are refused.
+15. Confirm `audit_logs`, `sample_status_log` and `outbox_events` have rows for
+    sensitive actions.
 14. Confirm `/api/integrations/lis/import`, `/api/integrations/lis/webhook`, and `/api/integrations/abdm` respond as staging endpoints only.
 
 ## Production Readiness Items Before Live Patient Use
