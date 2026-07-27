@@ -5,11 +5,12 @@ import { requireUser } from '@/lib/auth';
 import { isDemoMode, query } from '@/lib/db';
 import { searchPatients } from '@/lib/mock-store';
 import { hashIdentifier, normalizeAadhaar, normalizeAbha } from '@/lib/crypto';
+import { patientSearchSchema } from '@/lib/validators';
 
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const body = await request.json();
+    const body = patientSearchSchema.parse(await request.json());
     if (isDemoMode) {
       const matches = searchPatients(body, user);
       await auditLog(user, 'PATIENT_SEARCH_DEMO', 'patient', null, { matchCount: matches.length });

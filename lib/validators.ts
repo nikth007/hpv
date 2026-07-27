@@ -118,6 +118,27 @@ export const receiveBatchSchema = z.object({
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD form');
 
+// /api/patients/search accepted a raw request body with no schema at all.
+export const patientSearchSchema = z.object({
+  q: optionalText,
+  fullName: optionalText,
+  aadhaar: optionalText,
+  abhaNumber: optionalText,
+  mobile: optionalText,
+  dob: optionalText
+});
+
+// Integration endpoints stage arbitrary payloads, but the envelope is checked.
+export const lisImportSchema = z.object({
+  results: z.array(z.record(z.string(), z.unknown())).max(1000).optional(),
+  source: optionalText
+}).passthrough();
+
+export const abdmLinkSchema = z.object({
+  patientId: optionalText,
+  abhaNumber: optionalText
+}).passthrough();
+
 export const reportQuerySchema = z.object({
   tab: z.enum(['daily', 'results', 'followup', 'turnaround']).default('daily'),
   from: isoDate.optional(),

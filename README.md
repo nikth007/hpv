@@ -27,8 +27,14 @@ Create `.env.local` for local development. Add the same values in Vercel Project
 DATABASE_URL=<provided by Neon>
 SESSION_SECRET=<long random secret, 32+ chars>
 IDENTIFIER_PEPPER=<long random secret, 32+ chars>
+LIS_WEBHOOK_SECRET=<long random secret; shared with the LIS sender>
 NEXT_PUBLIC_DEMO_MODE=false
 ```
+
+`LIS_WEBHOOK_SECRET` authenticates `POST /api/integrations/lis/webhook`. The
+sender computes `HMAC-SHA256(secret, raw request body)` and sends it hex-encoded
+in an `x-lis-signature` header. Requests without a valid signature are rejected
+with 401, and the endpoint stays closed while the variable is unset.
 
 Never commit `.env.local`.
 
