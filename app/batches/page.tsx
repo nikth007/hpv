@@ -4,6 +4,8 @@ import JsBarcode from 'jsbarcode';
 import { ClipboardList, Printer, RefreshCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import ScanPanel, { type ScanOutcome } from '@/components/ScanPanel';
+import { normaliseCode } from '@/lib/scanner';
 import { fetchJson, postJson } from '@/lib/fetch-json';
 import { formatIstDateTime } from '@/lib/time';
 
@@ -51,6 +53,20 @@ export default function BatchesPage() {
 
   function toggle(id: string) {
     setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  function handleScan(code: string): ScanOutcome {
+    const match = eligible.find((sample) => normaliseCode(sample.sampleId) === code);
+    if (!match) {
+      const known = samples.find((sample) => normaliseCode(sample.sampleId) === code);
+      return {
+        tone: 'error',
+        message: known ? `Already ${statusLabel(known.status).toLowerCase()}` : 'Not awaiting dispatch'
+      };
+    }
+    if (selected.includes(match.id)) return { tone: 'duplicate', message: 'Already in this manifest' };
+    setSelected((current) => [...current, match.id]);
+    return { tone: 'ok', message: match.patientName || 'Added to manifest' };
   }
 
   function selectAll() {
@@ -103,6 +119,13 @@ export default function BatchesPage() {
             <label>Courier / handover person</label>
             <input className="input" value={courierName} onChange={(e) => setCourierName(e.target.value)} />
           </div>
+          <ScanPanel
+            title="Scan vials into the manifest"
+            progress={{ done: selected.length, total: eligible.length }}
+            hint="Scan each vial as it goes into the box. Or use Select all below."
+            onScan={handleScan}
+          />
+
           <div className="actions" style={{ margin: '14px 0' }}>
             <button className="btn secondary" onClick={load}>Apply filters</button>
             <button className="btn secondary" onClick={selectAll} disabled={!eligible.length}>Select all ({eligible.length})</button>
