@@ -729,3 +729,101 @@ export function updateClinicalDetails(user: SessionUser, id: string, input: any)
   sample.clinicalDetailsUpdatedAt = new Date().toISOString();
   return sample;
 }
+
+// Demo-mode equivalent of GET /api/dashboard/live. Same shape as the SQL path.
+export function liveDashboardFor(user: SessionUser) {
+  const scoped = user.role === 'spoke';
+  const centers = scoped ? demoCenters.filter((c) => c.id === user.centerId) : demoCenters.filter((c) => c.centerType === 'spoke');
+  const samples = scoped ? store.__hpvSamples!.filter((s) => s.centerId === user.centerId) : store.__hpvSamples!;
+  const patients = scoped ? store.__hpvPatients!.filter((p) => p.centerId === user.centerId) : store.__hpvPatients!;
+  const sampleIds = new Set(samples.map((s) => s.id));
+  const results = store.__hpvResults!.filter((r) => sampleIds.has(r.sampleId));
+  const referrals = store.__hpvReferrals!.filter((r) => !r.sampleId || sampleIds.has(r.sampleId));
+  const resultedIds = new Set(results.map((r) => r.sampleId));
+  const batchOf = (sampleId: string) => {
+    const link = store.__hpvBatchSamples!.find((bs) => bs.sampleId === sampleId);
+    return link ? store.__hpvBatches!.find((b) => b.id === link.batchId) : undefined;
+  };
+  const countResult = (value: string) => results.filter((r) => r.result === value).length;
+  const positive = results.filter((r) => isPositive(r.result)).length;
+  const inStatus = (list: string[]) => samples.filter((s) => list.includes(s.status)).length;
+  const daysSince = (iso?: string) =>
+    iso ? Math.floor((Date.parse(`${istDayKey(new Date())}T00:00:00Z`) - Date.parse(`${istDayKey(iso)}T00:00:00Z`)) / 86400000) : null;
+
+  const days: Array<{ day: string; n: number }> = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() - i);
+    const key = istDayKey(d);
+    days.push({ day: key, n: samples.filter((s) => istDayKey(s.collectionDate) === key).length });
+  }
+
+  const band = (min: number, max: number) => patients.filter((p) => (p.ageYears ?? 0) >= min && (p.ageYears ?? 0) <= max).length;
+  const followUp = (list: string[]) => referrals.filter((r) => list.includes(r.followUpStatus)).length;
+
+  return {
+    today: {
+      registered: samples.filter((s) => isIstToday(s.collectionDate)).length,
+      dispatched: samples.filter((s) => isIstToday(batchOf(s.id)?.dispatchedAt)).length,
+      pendingDispatch: samples.filter((s) => s.status === 'COLLECTED').length,
+      resultsToday: results.filter((r) => isIstToday(r.reportedAt)).length,
+      awaitingResults: samples.filter((s) => ['DISPATCHED', 'RECEIVED_AT_HUB', 'IN_PROCESS'].includes(s.status) && !resultedIds.has(s.id)).length
+    },
+    programme: {
+      patients: patients.length,
+      samples: samples.length,
+      screened: results.length,
+      positive,
+      referrals: referrals.length,
+      referralsAttended: followUp(['VISITED', 'COMPLETED']),
+      lostToFollowUp: followUp(['LOST_TO_FOLLOWUP']),
+      overdueReferrals: referrals.filter((r) => {
+        if (r.followUpStatus !== 'PENDING_CONTACT') return false;
+        const result = r.sampleId ? store.__hpvResults!.find((x) => x.sampleId === r.sampleId) : undefined;
+        const d = daysSince(result?.reportedAt);
+        return d !== null && d > 14;
+      }).length
+    },
+    pipeline: [
+      { stage: 'Collected', n: inStatus(['COLLECTED']) },
+      { stage: 'In transit', n: inStatus(['DISPATCHED']) },
+      { stage: 'At hub', n: inStatus(['RECEIVED_AT_HUB', 'IN_PROCESS']) },
+      { stage: 'Resulted', n: inStatus(['REPORTED', 'REFERRED']) }
+    ],
+    resultMix: {
+      negative: countResult('NEGATIVE'),
+      positive,
+      inadequate: countResult('INVALID_REPEAT_REQUIRED')
+    },
+    genotypes: [
+      { label: 'HPV 16', n: countResult('POSITIVE_HPV_16') },
+      { label: 'HPV 18', n: countResult('POSITIVE_HPV_18') },
+      { label: 'Other high-risk', n: countResult('POSITIVE_OTHER_HR_HPV') }
+    ],
+    trend: days,
+    ageBands: [
+      { band: 'Under 30', n: band(0, 29) },
+      { band: '30-39', n: band(30, 39) },
+      { band: '40-49', n: band(40, 49) },
+      { band: '50-59', n: band(50, 59) },
+      { band: '60 and over', n: band(60, 200) }
+    ],
+    funnel: [
+      { stage: 'Referred', n: followUp(['PENDING_CONTACT', 'CONTACTED', 'APPOINTMENT_GIVEN', 'VISITED', 'COMPLETED']) },
+      { stage: 'Appointment given', n: followUp(['APPOINTMENT_GIVEN', 'VISITED', 'COMPLETED']) },
+      { stage: 'Attended', n: followUp(['VISITED', 'COMPLETED']) }
+    ],
+    bySpoke: centers.map((c) => {
+      const cs = store.__hpvSamples!.filter((s) => s.centerId === c.id);
+      const ids = new Set(cs.map((s) => s.id));
+      const rs = store.__hpvResults!.filter((r) => ids.has(r.sampleId));
+      return {
+        centerName: c.name,
+        registered: cs.length,
+        resulted: rs.length,
+        positive: rs.filter((r) => isPositive(r.result)).length,
+        today: cs.filter((s) => isIstToday(s.collectionDate)).length
+      };
+    }).sort((a, b) => b.registered - a.registered)
+  };
+}
