@@ -17,6 +17,10 @@ export default function DashboardPage() {
   const [data, setData] = useState<any>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [error, setError] = useState('');
+  // The role decides which dashboard renders. Until /api/auth/me resolves we do
+  // not know it, and rendering a default meant every spoke coordinator saw the
+  // hub dashboard flash on screen before it was replaced.
+  const [roleResolved, setRoleResolved] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -26,8 +30,18 @@ export default function DashboardPage() {
       if (dashboard.error) setError(dashboard.error);
       else setData(dashboard);
       setUser(me.user);
+      setRoleResolved(true);
     });
   }, []);
+
+  if (!roleResolved) {
+    return (
+      <>
+        <PageHeader kicker="Dashboard" title="Loading..." />
+        <div className="card" aria-busy="true">Loading your dashboard...</div>
+      </>
+    );
+  }
 
   const hubActions = [
     { href: '/hub', title: 'Receive Batches', text: 'Confirm incoming samples from spokes.', icon: PackageCheck },
