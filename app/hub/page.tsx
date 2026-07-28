@@ -3,6 +3,8 @@
 import { PackageCheck, RefreshCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import PageHeader from '@/components/PageHeader';
+import ScanPanel, { type ScanOutcome } from '@/components/ScanPanel';
+import { normaliseCode } from '@/lib/scanner';
 import { fetchJson, postJson } from '@/lib/fetch-json';
 import StatCard from '@/components/StatCard';
 
@@ -61,19 +63,33 @@ export default function HubPage() {
     setMessage(null);
   }
 
-  function scanSample() {
-    const text = scanText.trim().toUpperCase();
-    if (!activeBatch || !text) return;
-    const found = (activeBatch.samples || []).find((row: any) => String(row.sampleId || row.sample?.sampleId || '').toUpperCase() === text);
+  // Every scan gets a distinct outcome. Silently ignoring a second scan of the
+  // same vial (the old behaviour) is dangerous: the operator hears nothing
+  // unusual and believes two vials are accounted for when only one is.
+  function handleScan(code: string): ScanOutcome {
+    if (!activeBatch) return { tone: 'error', message: 'Open a batch first' };
+
+    const codeOf = (row: any) => normaliseCode(String(row.sampleId || row.sample?.sampleId || ''));
+    const found = (activeBatch.samples || []).find((row: any) => codeOf(row) === code);
+
     if (!found) {
-      setMessage({ type: 'error', text: 'This barcode is not in the open batch.' });
-      return;
+      // Tell the operator WHERE it belongs -- the usual cause is a vial from a
+      // different consignment sitting on the same bench.
+      const other = batches.find((b: any) => b.id !== activeBatch.id && (b.samples || []).some((row: any) => codeOf(row) === code));
+      return {
+        tone: 'error',
+        message: other
+          ? `Not in this batch — belongs to ${other.batchId}`
+          : 'Not on this manifest'
+      };
     }
+
     const id = found.id || found.sampleId || found.sample?.id;
-    setScanned((current) => current.includes(id) ? current : [...current, id]);
+    if (scanned.includes(id)) return { tone: 'duplicate', message: 'Already scanned' };
+
+    setScanned((current) => [...current, id]);
     setMissing((current) => current.filter((item) => item !== id));
-    setScanText('');
-    setMessage({ type: 'success', text: `Scanned: ${found.sampleId || found.sample?.sampleId}` });
+    return { tone: 'ok', message: found.patientName || found.sample?.patientName || 'Received' };
   }
 
   return (
@@ -122,32 +138,23 @@ export default function HubPage() {
                 <strong>{activeBatch.batchId}</strong><br />
                 {activeBatch.sourceCenterName} / {activeBatch.sampleCount} samples
               </div>
-              <div className="field">
-                <label>Scan / enter sample barcode</label>
-                <div className="actions">
-                  <input
-                    className="input"
-                    value={scanText}
-                    onChange={(e) => setScanText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        scanSample();
-                      }
-                    }}
-                    placeholder="HPV-STANLEY-260711-0001"
-                  />
-                  <button className="btn secondary" onClick={scanSample}>Mark scanned</button>
-                </div>
-                <span className="mini">
-                  Scanned {scanned.length} of {(activeBatch.samples || []).length}. If you scan samples, unscanned samples will be marked missing on confirm.
-                </span>
-              </div>
+              <ScanPanel
+                title="Scan each vial"
+                progress={{ done: scanned.length, total: (activeBatch.samples || []).length }}
+                hint="Scan straight from the box — no need to click first. Anything left unscanned is recorded as missing when you confirm."
+                onScan={handleScan}
+              />
               <div className="table-wrap">
                 <table className="table">
                   <thead><tr><th>Sample</th><th>Patient</th><th>Scanned</th><th>Missing</th><th>Damaged</th></tr></thead>
                   <tbody>
-                    {(activeBatch.samples || []).map((row: any) => {
+                    {[...(activeBatch.samples || [])]
+                      .sort((a: any, b: any) => {
+                        const idA = a.id || a.sampleId || a.sample?.id;
+                        const idB = b.id || b.sampleId || b.sample?.id;
+                        return Number(scanned.includes(idA)) - Number(scanned.includes(idB));
+                      })
+                      .map((row: any) => {
                       const id = row.id || row.sampleId || row.sample?.id;
                       return (
                         <tr key={id}>

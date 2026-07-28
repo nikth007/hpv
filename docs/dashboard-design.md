@@ -86,3 +86,81 @@ dashboard that silently freezes while looking live is worse than one that admits
 it has stopped.
 
 Counters tween between values so an update reads as movement rather than a jump.
+
+---
+
+# Barcode scanning
+
+## Is every barcode unique?
+
+Yes, and it is guaranteed at three independent layers. Checked against the live
+database:
+
+```
+samples_sample_id_key -> UNIQUE (sample_id)     database constraint
+duplicate sample_id rows: 0                    12 samples, 12 distinct barcodes
+characters outside [A-Z0-9-]: 0                keyboard-wedge safe
+```
+
+1. **Allocation** — `id_sequences` hands out each day's number with a single
+   `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`. Verified with 8 concurrent
+   clients × 30 allocations: exactly 1..240, no duplicates, no gaps.
+2. **Application** — a collision retries with a fresh number.
+3. **Database** — `UNIQUE (sample_id)`. Even if the first two failed, a
+   duplicate `INSERT` physically cannot succeed.
+
+The format is also deliberately scanner-safe: `HPV-STN-20260728-0001` uses only
+A–Z, 0–9 and hyphen. That set survives every keyboard layout a wedge scanner
+might be interpreted under, and encodes compactly in CODE128.
+
+## How a scanner actually behaves
+
+A USB or Bluetooth barcode scanner is **not** a camera peripheral to the
+browser. It enumerates as a **keyboard** ("HID keyboard wedge"). On a read it
+types the decoded characters into whatever element has focus — very fast — then
+sends Enter.
+
+Everything else follows from that:
+
+| Consequence | What the app does |
+|---|---|
+| The scan goes wherever focus is | The scan box holds its own focus: on mount, after any click on dead space, and on a 2s backstop timer |
+| Nothing tells the operator it worked | Distinct audio per outcome (Web Audio, no asset files) plus vibration on mobile |
+| The operator is looking at the vial, not the screen | Result panel is large, colour + icon + sentence, readable at arm's length |
+| Scanner configs vary | Codes are normalised — case-insensitive, whitespace and hyphens stripped — so a scanner set to omit hyphens still matches |
+
+Audio: one short high note = accepted, two mid notes = already scanned, one long
+low buzz = rejected.
+
+## Two mistakes worth recording
+
+**Two capture paths.** The first version also listened for keystrokes at the
+document level, so a scan would register even when focus was elsewhere. With
+both paths live, a scan arriving while the box happened to have focus was
+processed twice — the second pass reporting the sample as a duplicate of itself
+— and a refocus landing mid-scan split one barcode across the two paths,
+producing a spurious "not found" followed by a phantom success. There is now
+exactly one capture point.
+
+**Refusing to take focus from a button.** The focus guard originally skipped
+refocus whenever a `BUTTON` had focus, to avoid fighting the operator. But
+clicking "Open" on a batch leaves focus on that button, which is precisely the
+state to recover from — so every scan at the hub went into a dead element. The
+guard now only defers to text-entry fields.
+
+## Where scanning is wired in
+
+- **Dispatch** (`/batches`) — scan each vial as it goes into the box. Faster
+  than ticking 40 checkboxes and self-verifying: you cannot tick the wrong row.
+- **Hub receipt** (`/hub`) — scan each vial out of the box. Unscanned rows sort
+  to the top, and anything still unscanned is recorded as missing on confirm.
+
+A scan of a vial that belongs to a *different* open batch says so by name, since
+the usual cause is two consignments on one bench.
+
+Verified end to end against the live database: 3 vials scanned into a manifest,
+dispatched, then scanned in at the hub — duplicate scan flagged, off-manifest
+barcode rejected, lowercase and hyphen-stripped scans accepted, receipt
+confirmed, and the audit trail read
+`(new) -> COLLECTED -> DISPATCHED -> RECEIVED_AT_HUB` with the right actor at
+each step.

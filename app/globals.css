@@ -528,3 +528,50 @@ button { cursor: pointer; }
   .viz-tile-value { font-size: 24px; }
   .viz-bar-row { grid-template-columns: minmax(80px, 40%) minmax(0, 1fr) auto; }
 }
+
+/* ============================ barcode scanning ============================ */
+/* Built for someone holding a vial in one hand and a scanner in the other:
+   no clicking needed, audible confirmation, result readable at arm's length. */
+
+.scan-panel {
+  border: 2px solid var(--blue);
+  border-radius: var(--radius);
+  padding: 14px;
+  background: var(--soft);
+  margin-bottom: 14px;
+}
+.scan-panel.is-disabled { opacity: .5; border-color: var(--line); background: #f9fafb; }
+.scan-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.scan-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
+.scan-progress { font-size: 14px; color: #344054; font-variant-numeric: tabular-nums; }
+.scan-progress strong { font-size: 20px; }
+.scan-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  min-height: 48px;
+  letter-spacing: 0.02em;
+}
+.scan-hint { margin: 6px 0 10px; }
+
+.scan-result {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 58px; padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.scan-result div { display: grid; gap: 2px; min-width: 0; }
+.scan-result strong { font-size: 16px; line-height: 1.2; }
+.scan-result span {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
+}
+/* Colour never carries the outcome alone: an icon and a sentence come with it. */
+.scan-result.tone-ok { background: #ecfdf3; border-color: #0ca30c; color: var(--green); }
+.scan-result.tone-duplicate { background: #fffaeb; border-color: #fab219; color: var(--amber); }
+.scan-result.tone-error { background: #fff1f0; border-color: #d03b3b; color: var(--red); }
+.scan-result.is-idle { background: #f9fafb; }
+@media (prefers-reduced-motion: no-preference) {
+  .scan-result.tone-ok, .scan-result.tone-duplicate, .scan-result.tone-error { animation: scan-flash .35s ease-out; }
+}
+@keyframes scan-flash { from { transform: scale(.985); opacity: .6; } to { transform: scale(1); opacity: 1; } }
