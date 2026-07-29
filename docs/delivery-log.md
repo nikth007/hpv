@@ -65,3 +65,54 @@ Ordered as in the plan. Nothing here was started and left half-done.
 - **`external_patient_links` is still unused.** Cross-centre linking went into
   the new `patient_links` table because that one models patient-to-patient
   links; `external_patient_links` models links to an external system.
+
+---
+
+## Public front door (added after the Ni-kshay / TN-HMIS review)
+
+Both reference platforms were read in detail — https://nikshay.in and
+https://tnhmis.tn.gov.in/AHIMSG5/hissso/Login — and compared against what this
+app presented to an unauthenticated visitor. What they carry and we did not:
+
+| Their convention | Where we were | Now |
+|---|---|---|
+| A named product with an emblem and owning department | No product name at all | **HPV Sethu** — *sethu* (சேது) is "bridge", which is what the hub-and-spoke link is. Defined once in `lib/brand.ts` |
+| A public homepage explaining the programme | `/` redirected straight to `/dashboard` | `app/page.tsx`: what the programme is, the five steps a sample takes, who uses the system, and aggregate reach |
+| Helpline in the header, not buried | Nowhere | Government strip, header, footer, homepage help band, and the login page |
+| About / Privacy / Terms reachable without logging in | None existed | `/about`, `/privacy`, `/terms` |
+| Language choice appropriate to the state | English only | English / தமிழ் toggle on every public page |
+| Accessibility controls (skip link, text sizing) | None | Skip-to-content link and A− / A / A+ text scaling |
+| A login page that gives nothing away | **Listed all seven usernames with the shared password as clickable buttons, and pre-filled the password field** | Empty fields; the demo hint appears only when `NEXT_PUBLIC_DEMO_MODE=true` |
+| Forgotten-password route | None | Stated policy: reset by the programme administrator via the helpline. No self-service reset, so no account can be taken over by phone alone |
+
+**Deliberate omissions.**
+
+- *No CAPTCHA.* TN-HMIS has one. A CAPTCHA on a staff login used by a few
+  hundred known accounts is friction for legitimate users and near-useless
+  against a targeted attacker. Rate limiting on `/api/auth/login` is the
+  control that would actually help, and it is not built yet — that is the
+  honest gap, not the missing CAPTCHA.
+- *No positivity rate on the public page.* `/api/public/stats` returns
+  operational counts only (women screened, samples collected, results
+  delivered, centres live, districts). A clinical rate published without
+  denominators and context invites misreading; it stays behind the `/reports`
+  role guard.
+- *No per-centre figures publicly.* Aggregate only.
+
+`/api/public/stats` never returns an error to a visitor — if the database is
+unreachable it answers `{ available: false }` and the homepage renders without
+the numbers.
+
+**Placeholders that must be filled before this is shown publicly**: the
+helpline number (`1800-XXX-XXXX`) and support address in `lib/brand.ts` are
+stand-ins. The privacy notice describes the system as built; consent, retention
+and grievance-redressal wording still needs sign-off under the DPDP Act and
+local hospital policy.
+
+**Verified**: `/`, `/login`, `/about`, `/privacy`, `/terms` at 1280px and
+390px — all HTTP 200, no console errors, no horizontal overflow. Tamil toggle
+re-renders without a reload; A+ moves the root from 16px to 18px. Signing in as
+`admin` still lands on `/dashboard` with the authenticated shell; a wrong
+password returns "Invalid username or password"; a logged-out visit to
+`/dashboard` still redirects to `/login`. The served login HTML contains no
+username or password string.

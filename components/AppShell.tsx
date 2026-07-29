@@ -8,6 +8,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { Role, SessionUser } from '@/lib/types';
 import { fetchJson } from '@/lib/fetch-json';
 import ConnectionBanner from '@/components/ConnectionBanner';
+import { isPublicPath } from '@/lib/brand';
 
 type NavItem = {
   label: string;
@@ -43,12 +44,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [navOpen, setNavOpen] = useState(false);
 
+  // The homepage, login and the information pages render outside this shell and
+  // must not trigger a session check -- a visitor who has never logged in would
+  // otherwise be bounced to /login from the front door.
+  const isPublic = isPublicPath(pathname);
+
   useEffect(() => {
+    if (isPublic) return;
     fetchJson('/api/auth/me').then((r) => r.data || {}).then((data) => {
-      if (!data.user && pathname !== '/login') router.replace('/login');
+      if (!data.user) router.replace('/login');
       setUser(data.user);
     });
-  }, [pathname, router]);
+  }, [isPublic, pathname, router]);
 
   // Navigating on a phone should close the menu and return to the page content.
   useEffect(() => { setNavOpen(false); }, [pathname]);
@@ -60,7 +67,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     router.replace('/login');
   }
 
-  if (pathname === '/login') return <>{children}</>;
+  if (isPublic) return <>{children}</>;
 
   return (
     <div className="shell">

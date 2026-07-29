@@ -827,3 +827,17 @@ export function liveDashboardFor(user: SessionUser) {
     }).sort((a, b) => b.registered - a.registered)
   };
 }
+
+// Aggregate programme reach for the unauthenticated homepage. Same shape as
+// the SQL route, so the public page behaves identically with or without a
+// database. Counts only -- nothing here identifies a woman or a centre.
+export function publicStats() {
+  return {
+    available: true,
+    womenScreened: store.__hpvPatients!.length,
+    samplesCollected: store.__hpvSamples!.length,
+    resultsDelivered: store.__hpvResults!.length,
+    centresLive: demoCenters.length,
+    districts: new Set(demoCenters.map((c) => c.district).filter(Boolean)).size
+  };
+}

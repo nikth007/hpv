@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import AppShell from '@/components/AppShell';
+import { BRAND } from '@/lib/brand';
 
 export const metadata: Metadata = {
-  title: 'HPV Screening Digital Backbone',
-  description: 'Hub-spoke digital sample and patient registry for HPV screening.'
+  title: { default: `${BRAND.name} — ${BRAND.programme}`, template: `%s — ${BRAND.name}` },
+  description: `${BRAND.tagline}. ${BRAND.programme}, ${BRAND.government}.`
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
