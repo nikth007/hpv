@@ -575,3 +575,318 @@ button { cursor: pointer; }
   .scan-result.tone-ok, .scan-result.tone-duplicate, .scan-result.tone-error { animation: scan-flash .35s ease-out; }
 }
 @keyframes scan-flash { from { transform: scale(.985); opacity: .6; } to { transform: scale(1); opacity: 1; } }
+
+/* ============================================================================
+   Public pages (homepage, login, about, privacy, terms)
+   ----------------------------------------------------------------------------
+   These render outside the authenticated shell, so they carry their own header,
+   footer and government identity strip. Deliberately calmer and wider than the
+   operational screens: this is the front door, not a work surface.
+   ========================================================================== */
+
+.pub { min-height: 100vh; display: flex; flex-direction: column; background: var(--panel); }
+.pub-wrap { width: min(1160px, 100% - 40px); margin: 0 auto; }
+.pub-main { flex: 1; }
+
+/* Keyboard users land here first; it stays hidden until focused. */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 50;
+  background: var(--blue);
+  color: white;
+  padding: 10px 16px;
+  border-radius: 0 0 8px 8px;
+  font-weight: 700;
+  font-size: 14px;
+  transition: top 0.15s ease;
+}
+.skip-link:focus { top: 0; }
+
+/* ---------------------------------------------------- government identity */
+.pub-govbar {
+  background: #0f2f66;
+  color: #dbe6f7;
+  font-size: 12px;
+  border-bottom: 1px solid #0b2350;
+}
+.pub-govbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 34px;
+  padding: 5px 0;
+  flex-wrap: wrap;
+}
+.pub-govbar-tools { display: flex; align-items: center; gap: 14px; }
+.pub-textsize, .pub-lang { display: flex; align-items: center; gap: 4px; }
+.pub-textsize button, .pub-lang button {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: inherit;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  min-height: 26px;
+}
+.pub-textsize button:hover, .pub-lang button:hover { background: rgba(255, 255, 255, 0.14); }
+.pub-lang button.is-on { background: #ffffff; color: #0f2f66; border-color: #ffffff; font-weight: 750; }
+
+/* ------------------------------------------------------------ brand header */
+.pub-header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; }
+.pub-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 74px; }
+.pub-brand { display: flex; align-items: center; gap: 12px; }
+.pub-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: linear-gradient(140deg, #1849a9, #0f2f66);
+  color: white;
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: 0.5px;
+  flex: none;
+}
+.pub-brand strong { display: block; font-size: 19px; line-height: 1.15; font-weight: 850; }
+.pub-brand em { display: block; font-style: normal; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.pub-nav { display: flex; align-items: center; gap: 6px; }
+.pub-nav a {
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 650;
+  color: #344054;
+}
+.pub-nav a:hover { background: var(--soft); color: var(--blue); }
+.pub-nav a.btn { color: white; }
+.pub-nav a.btn:hover { color: white; }
+.pub-menu-toggle {
+  display: none;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+}
+
+/* -------------------------------------------------------------------- hero */
+.pub-hero {
+  background: linear-gradient(170deg, #f3f7fd 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--line);
+  padding: 56px 0 60px;
+}
+.pub-hero-inner { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr); gap: 44px; align-items: start; }
+.pub-eyebrow {
+  color: var(--blue);
+  font-weight: 800;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin: 0 0 10px;
+  display: block;
+}
+.pub-hero h1 { font-size: 40px; line-height: 1.15; margin: 0 0 16px; font-weight: 850; letter-spacing: -0.5px; max-width: 22ch; }
+.pub-lede { font-size: 17px; line-height: 1.6; color: #475467; margin: 0; max-width: 62ch; }
+.pub-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 26px 0 18px; }
+.pub-hero-actions .btn { text-decoration: none; }
+.pub-note { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; margin: 0; }
+
+/* Programme reach panel. */
+.pub-stats { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; box-shadow: var(--shadow); }
+.pub-stats h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin: 0 0 14px; font-weight: 800; }
+.pub-stats dl { display: grid; gap: 14px; margin: 0; }
+.pub-stats dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px dashed var(--line); padding-bottom: 12px; }
+.pub-stats dl > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.pub-stats dt { color: #475467; font-size: 14px; margin: 0; }
+.pub-stats dd { margin: 0; font-size: 24px; font-weight: 850; font-variant-numeric: tabular-nums; color: #0f2f66; }
+.pub-stats-note { margin: 14px 0 0; font-size: 12px; }
+.pub-muted { color: var(--muted); }
+
+/* ---------------------------------------------------------------- sections */
+.pub-section { padding: 56px 0; }
+.pub-section-alt { background: #f9fafb; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pub-section h2 { font-size: 27px; line-height: 1.2; margin: 0 0 10px; font-weight: 850; }
+.pub-section-lede { color: var(--muted); font-size: 15px; margin: 0 0 28px; max-width: 70ch; }
+
+/* Five steps, numbered. */
+.pub-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; counter-reset: step; }
+.pub-steps li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px 16px 18px;
+  position: relative;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.pub-steps li > svg { color: var(--blue); }
+.pub-step-num {
+  position: absolute;
+  top: -11px;
+  left: 16px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #0f2f66;
+  color: white;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+}
+.pub-steps strong { font-size: 15px; line-height: 1.3; }
+.pub-steps p { margin: 0; font-size: 13.5px; line-height: 1.55; color: #475467; }
+
+/* Role cards. */
+.pub-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.pub-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 9px; align-content: start; }
+.pub-card > svg { color: var(--blue); }
+.pub-card strong { font-size: 16px; }
+.pub-card p { margin: 0; font-size: 14px; line-height: 1.55; color: #475467; }
+
+/* Help band. */
+.pub-help-band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  flex-wrap: wrap;
+  background: var(--soft);
+  border: 1px solid #b2ccf4;
+  border-radius: 12px;
+  padding: 28px 32px;
+}
+.pub-help-band h2 { margin: 0 0 6px; font-size: 22px; }
+.pub-help-band p { margin: 0; color: #475467; max-width: 62ch; line-height: 1.55; }
+.pub-help-band .btn { text-decoration: none; white-space: nowrap; }
+
+/* ------------------------------------------------------------------ footer */
+.pub-footer { background: #0f2f66; color: #c9d8ef; margin-top: auto; }
+.pub-footer-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); gap: 32px; padding: 40px 0 28px; }
+.pub-footer strong { color: white; display: block; margin-bottom: 10px; font-size: 15px; }
+.pub-footer p { margin: 0 0 6px; font-size: 13.5px; line-height: 1.55; }
+.pub-footer .pub-muted { color: #92abd2; }
+.pub-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 13.5px; }
+.pub-footer a { text-decoration: underline; text-underline-offset: 2px; }
+.pub-footer a:hover { color: white; }
+.pub-help { display: flex; align-items: center; gap: 7px; }
+.pub-footer-bar {
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 16px 0 22px;
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #92abd2;
+}
+
+/* ------------------------------------------------------- prose (info pages) */
+.pub-prose { max-width: 78ch; }
+.pub-prose h1 { font-size: 34px; line-height: 1.18; margin: 0 0 18px; font-weight: 850; }
+.pub-prose h2 { font-size: 20px; margin: 34px 0 10px; font-weight: 800; }
+.pub-prose p { margin: 0 0 14px; line-height: 1.7; color: #344054; }
+.pub-prose .pub-lede { font-size: 17px; color: #475467; margin-bottom: 22px; }
+/* Tailwind's preflight strips list markers globally; put them back here. */
+.pub-prose ul { margin: 0 0 16px; padding-left: 22px; display: grid; gap: 8px; list-style: disc; }
+.pub-prose li { line-height: 1.65; color: #344054; }
+.pub-prose a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ------------------------------------------------------------------- login */
+.login-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+  max-width: 1000px;
+}
+.login-box {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 32px;
+  box-shadow: 0 4px 16px rgba(16, 24, 40, 0.06);
+  max-width: 520px;
+}
+.login-box h1 { font-size: 28px; margin: 0 0 8px; font-weight: 850; }
+.login-box .pub-muted { margin: 0; font-size: 14px; line-height: 1.55; }
+.login-box .btn { width: 100%; justify-content: center; margin-top: 4px; }
+
+/* Icon sits inside the field; the input is padded to clear it. */
+.input-icon { position: relative; display: block; }
+.input-icon > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.input-icon .input { padding-left: 38px; min-height: 48px; width: 100%; }
+
+.login-help { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.login-help p { display: flex; gap: 9px; align-items: flex-start; margin: 0; font-size: 13px; line-height: 1.55; color: #475467; }
+.login-help svg { flex: none; margin-top: 2px; color: var(--muted); }
+.login-help a { color: var(--blue); font-weight: 750; }
+
+.login-aside { background: #f9fafb; border: 1px solid var(--line); border-radius: 12px; padding: 26px; }
+.login-aside h2 { display: flex; align-items: center; gap: 9px; font-size: 17px; margin: 0 0 14px; font-weight: 800; }
+.login-aside h2 svg { color: var(--blue); }
+.login-aside ul { margin: 0 0 16px; padding-left: 22px; display: grid; gap: 10px; list-style: disc; }
+.login-aside li::marker { color: var(--blue); }
+.login-aside li { font-size: 14px; line-height: 1.55; color: #344054; }
+.login-aside .pub-muted { font-size: 13px; line-height: 1.55; margin: 0; }
+.login-aside a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+
+/* --------------------------------------------------------------- responsive */
+@media (max-width: 1100px) {
+  .pub-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pub-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 960px) {
+  .pub-wrap { width: min(1160px, 100% - 28px); }
+  .pub-hero { padding: 36px 0 40px; }
+  .pub-hero-inner { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .pub-hero h1 { font-size: 30px; max-width: none; }
+  .pub-section { padding: 40px 0; }
+  .pub-section h2 { font-size: 23px; }
+  .pub-prose h1 { font-size: 27px; }
+
+  /* The nav collapses behind the hamburger. */
+  .pub-menu-toggle { display: grid; }
+  .pub-nav {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    padding: 10px 14px 16px;
+  }
+  .pub-nav.is-open { display: flex; }
+  .pub-nav a { padding: 13px 12px; min-height: 46px; display: flex; align-items: center; }
+  .pub-nav a.btn { justify-content: center; margin-top: 6px; }
+  .pub-header-inner { position: relative; min-height: 64px; }
+
+  .login-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .login-box { padding: 24px 20px; max-width: none; }
+  .login-aside { padding: 20px; }
+  .pub-footer-grid { grid-template-columns: minmax(0, 1fr); gap: 26px; padding: 30px 0 22px; }
+  .pub-help-band { padding: 22px; }
+  .pub-help-band .btn { width: 100%; justify-content: center; }
+}
+
+@media (max-width: 640px) {
+  .pub-steps, .pub-cards { grid-template-columns: minmax(0, 1fr); }
+  .pub-govbar-inner { justify-content: center; text-align: center; }
+  .pub-hero h1 { font-size: 26px; }
+  .pub-brand em { display: none; }
+}
