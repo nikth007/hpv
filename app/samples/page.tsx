@@ -182,7 +182,7 @@ function SamplesView() {
                   <td><span className="badge">{statusLabel(s.status)}</span></td>
                   <td>
                     {s.result
-                      ? <span className={`badge ${String(s.result).startsWith('POSITIVE') ? 'danger' : 'ok'}`}>{statusLabel(s.result)}</span>
+                      ? <span className={`badge ${String(s.result).startsWith('POSITIVE') ? 'danger' : s.result === 'INVALID_REPEAT_REQUIRED' ? 'warn' : 'ok'}`}>{statusLabel(s.result)}</span>
                       : <span className="mini">Awaiting</span>}
                   </td>
                   <td><Link className="btn secondary" href={`/samples/${s.id}/label`}><Printer size={16} aria-hidden="true" />Print</Link></td>

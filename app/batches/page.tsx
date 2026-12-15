@@ -45,6 +45,7 @@ export default function BatchesPage() {
     ]);
     setSamples(sampleRes.samples || []);
     setBatches(batchRes.batches || []);
+    return (batchRes.batches || []) as any[];
   }
 
   useEffect(() => { load(); }, []);
@@ -87,10 +88,12 @@ export default function BatchesPage() {
         ? `Batch ${data.batch.batchId} dispatched with ${data.batch.sampleCount} samples. ${data.skippedCount} of the ${data.requestedCount} you selected were already dispatched by someone else and were left out.`
         : `Batch dispatched: ${data.batch.batchId} (${data.batch.sampleCount} samples)`
     });
-    setActiveBatch(data.batch);
     setSelected([]);
     setCourierName('');
-    await load();
+    // The POST response has no sample rows, so open the manifest from the
+    // reloaded list, which carries every vial in the new batch.
+    const reloaded = await load();
+    setActiveBatch(reloaded.find((batch) => batch.id === data.batch.id) || data.batch);
   }
 
   return (

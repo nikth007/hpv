@@ -147,7 +147,7 @@ export default function LabPage() {
                 <tr key={row.id}>
                   <td><strong>{row.sampleCode}</strong></td>
                   <td>{row.patientName}</td>
-                  <td><span className={`badge ${row.result?.startsWith('POSITIVE') ? 'danger' : 'ok'}`}>{resultLabel(row.result)}</span></td>
+                  <td><span className={`badge ${row.result?.startsWith('POSITIVE') ? 'danger' : row.result === 'INVALID_REPEAT_REQUIRED' ? 'warn' : 'ok'}`}>{resultLabel(row.result)}</span></td>
                   <td>{row.reportedAt ? new Date(row.reportedAt).toLocaleString() : '-'}</td>
                 </tr>
               ))}
