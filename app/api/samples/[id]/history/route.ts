@@ -17,7 +17,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
     const sampleRows = await query<any>(
       `SELECT s.id, s.sample_id as "sampleId", s.center_id as "centerId", s.status,
-              p.full_name as "patientName", c.name as "centerName"
+              p.full_name as "patientName", p.uhid, s.his_visit_id as "hisVisitId", c.name as "centerName"
        FROM samples s
        JOIN patients p ON p.id = s.patient_id
        JOIN centers c ON c.id = s.center_id

@@ -25,9 +25,11 @@ export async function POST(request: Request) {
     const q = body.q?.trim() || null;
     const lowerName = body.fullName?.trim().toLowerCase() || null;
 
-    const params: any[] = [aadhaarHash, abhaHash, mobile, lowerName, body.dob || null];
+    const uhid = body.uhid || null;
+    const params: any[] = [aadhaarHash, abhaHash, mobile, lowerName, body.dob || null, uhid];
     let where = `
-      (($1::text IS NOT NULL AND pi.aadhaar_hash = $1)
+      (($6::text IS NOT NULL AND p.uhid = $6)
+       OR ($1::text IS NOT NULL AND pi.aadhaar_hash = $1)
        OR ($2::text IS NOT NULL AND pi.abha_hash = $2)
        OR ($3::text IS NOT NULL AND regexp_replace(COALESCE(p.mobile, ''), '\\D', '', 'g') = $3)
        OR ($4::text IS NOT NULL AND lower(p.full_name) = $4 AND ($5::date IS NULL OR p.dob = $5::date))
@@ -35,11 +37,13 @@ export async function POST(request: Request) {
 
     if (q) {
       params.push(`%${q}%`);
-      where += ` OR p.full_name ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR p.mobile ILIKE $${params.length}`;
+      where += ` OR p.full_name ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.uhid ILIKE $${params.length}`;
     }
     where += ')';
 
-    if (user.role === 'spoke' && !aadhaarHash && !abhaHash) {
+    // An exact identifier (UHID, Aadhaar, ABHA) may find her at another centre,
+    // so a spoke learns she is already known; free-text search stays local.
+    if (user.role === 'spoke' && !aadhaarHash && !abhaHash && !uhid) {
       params.push(user.centerId);
       where += ` AND p.center_id = $${params.length}`;
     }
@@ -51,6 +55,7 @@ export async function POST(request: Request) {
               p.dob,
               p.age_years as "ageYears",
               p.mobile,
+              p.uhid,
               c.name as "centerName",
               pi.aadhaar_last4 as "aadhaarLast4",
               pi.abha_number as "abhaNumber",
@@ -69,6 +74,7 @@ export async function POST(request: Request) {
       aadhaarProvided: Boolean(aadhaar),
       abhaProvided: Boolean(abha),
       mobileProvided: Boolean(mobile),
+      uhidProvided: Boolean(uhid),
       textQueryProvided: Boolean(q)
     });
     return NextResponse.json({ matches });

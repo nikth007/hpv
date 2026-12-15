@@ -225,8 +225,8 @@ export default function RegisterPage() {
 
   function downloadTemplate() {
     const csv = [
-      'Patient name,Mobile number,DOB,Age,Aadhaar number,ABHA number,Gender,Address,Consent',
-      'Meena R,9876543210,1980-05-12,,123456789012,,Female,"Chennai",true'
+      'UHID,Patient name,Mobile number,DOB,Age,Aadhaar number,ABHA number,Gender,Address,Consent',
+      'DEMO-UHID-2001,Meena R,9876543210,1980-05-12,,123456789012,,Female,"Chennai",true'
     ].join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const link = document.createElement('a');
@@ -266,6 +266,10 @@ export default function RegisterPage() {
           <h2>Search first</h2>
           <div className="grid two">
             <div className="field">
+              <label>UHID (from HIS)</label>
+              <input className="input" autoComplete="off" value={form.uhid || ''} onChange={(e) => set('uhid', e.target.value.toUpperCase())} placeholder="Type or scan" />
+            </div>
+            <div className="field">
               <label>Aadhaar number</label>
               <input className="input" value={form.aadhaar || ''} onChange={(e) => set('aadhaar', e.target.value)} placeholder="12 digits" />
             </div>
@@ -299,7 +303,7 @@ export default function RegisterPage() {
                 <div className="step" key={patient.id}>
                   <strong>{patient.fullName}</strong>
                   <span>
-                    {patient.patientCode} / Mobile: {patient.mobile || 'NA'} / Aadhaar last 4: {patient.aadhaarLast4 || 'NA'} / ABHA: {patient.abhaNumber || 'NA'}
+                    {patient.patientCode} / UHID: {patient.uhid || 'NA'} / {patient.centerName ? `${patient.centerName} / ` : ''}Mobile: {patient.mobile || 'NA'} / Aadhaar last 4: {patient.aadhaarLast4 || 'NA'} / ABHA: {patient.abhaNumber || 'NA'}
                   </span>
                   <div className="actions" style={{ marginTop: 10 }}>
                     <button type="button" className="btn" onClick={() => collectSample(patient.id)}>
@@ -329,11 +333,22 @@ export default function RegisterPage() {
 
         <div className="card">
           <h2>New registration</h2>
-          <p className="mini">Fields marked <RequiredMark /> are required. Enter either Aadhaar or ABHA.</p>
+          <p className="mini">Fields marked <RequiredMark /> are required. Enter her UHID from HIS; if she has none, enter Aadhaar or ABHA.</p>
           <form className="form" onSubmit={submit}>
+            <div className="field">
+              <label>UHID (from HIS)</label>
+              <input
+                className="input"
+                autoComplete="off"
+                maxLength={30}
+                value={form.uhid || ''}
+                onChange={(e) => set('uhid', e.target.value.toUpperCase())}
+                placeholder="Her UHID in NHM HIS"
+              />
+            </div>
             <div className="grid two">
               <div className="field">
-                <label>Aadhaar number <RequiredMark /></label>
+                <label>Aadhaar number</label>
                 <input
                   className="input"
                   inputMode="numeric"
@@ -344,7 +359,7 @@ export default function RegisterPage() {
                 />
               </div>
               <div className="field">
-                <label>ABHA number <RequiredMark /></label>
+                <label>ABHA number</label>
                 <input
                   className="input"
                   inputMode="numeric"
@@ -408,7 +423,7 @@ export default function RegisterPage() {
           <div>
             <h2 style={{ marginBottom: 4 }}>Upload patient list</h2>
             <p className="mini" style={{ margin: 0 }}>
-              Upload Excel or CSV with patient name, mobile, DOB or age, and either Aadhaar or ABHA.
+              Upload Excel or CSV with UHID, patient name, mobile, and DOB or age. Rows without a UHID need Aadhaar or ABHA.
             </p>
           </div>
           <div className="actions">

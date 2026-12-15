@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UHID_PATTERN, normalizeUhid, uhidRequired } from './uhid';
 
 const optionalText = z.preprocess(
   (value) => (value === null || value === undefined || value === '' ? undefined : String(value).trim()),
@@ -8,6 +9,18 @@ const optionalText = z.preprocess(
 const requiredText = (message: string) => z.preprocess(
   (value) => (value === null || value === undefined ? '' : String(value).trim()),
   z.string().min(1, message)
+);
+
+// HIS UHID: optional unless NEXT_PUBLIC_REQUIRE_UHID=true; normalised to
+// upper case with spaces removed before it is checked or stored.
+const optionalUhid = z.preprocess(
+  (value) => normalizeUhid(value as string) ?? undefined,
+  z.string().regex(UHID_PATTERN, 'UHID must be 4 to 30 letters or digits (hyphen and / allowed)').optional()
+);
+
+const optionalVisitId = z.preprocess(
+  (value) => (value === null || value === undefined || String(value).trim() === '' ? undefined : String(value).trim()),
+  z.string().max(64, 'HIS visit ID is too long').optional()
 );
 
 const optionalAge = z.preprocess(
@@ -32,10 +45,15 @@ export const patientSchema = z.object({
   address: optionalText,
   aadhaar: optionalText,
   abhaNumber: optionalText,
+  uhid: optionalUhid,
   consent: z.coerce.boolean().default(false)
 }).superRefine((data, ctx) => {
   const aadhaarDigits = data.aadhaar?.replace(/\D/g, '') || '';
   const abhaDigits = data.abhaNumber?.replace(/\D/g, '') || '';
+
+  if (uhidRequired && !data.uhid) {
+    ctx.addIssue({ code: 'custom', message: 'UHID is required', path: ['uhid'] });
+  }
 
   if (!data.dob && data.ageYears === undefined) {
     ctx.addIssue({
@@ -45,10 +63,10 @@ export const patientSchema = z.object({
     });
   }
 
-  if (!aadhaarDigits && !abhaDigits) {
+  if (!aadhaarDigits && !abhaDigits && !data.uhid) {
     ctx.addIssue({
       code: 'custom',
-      message: 'Aadhaar or ABHA is required',
+      message: 'UHID, Aadhaar or ABHA is required',
       path: ['aadhaar']
     });
   }
@@ -72,15 +90,19 @@ export const patientSchema = z.object({
 
 export const sampleSchema = z.object({
   patientId: z.string().min(1),
-  collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED')
+  collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED'),
+  hisVisitId: optionalVisitId
 });
 
 // Phase 1 of the two-phase flow (brief section 3.2): the four things needed to
 // label a vial and move the queue. Everything else waits.
+// With a HIS UHID, Aadhaar becomes optional: HIS already knows who she is.
 export const quickRegisterSchema = z.object({
+  uhid: optionalUhid,
+  hisVisitId: optionalVisitId,
   aadhaar: z.preprocess(
-    (value) => String(value ?? '').replace(/\D/g, ''),
-    z.string().regex(/^\d{12}$/, 'Aadhaar number must be 12 digits')
+    (value) => String(value ?? '').replace(/\D/g, '') || undefined,
+    z.string().regex(/^\d{12}$/, 'Aadhaar number must be 12 digits').optional()
   ),
   fullName: requiredText('Patient name is required').pipe(z.string().min(2, 'Patient name is required')),
   ageYears: z.coerce.number({ error: 'Age is required' }).int().min(15, 'Age must be 15 or more').max(120, 'Age must be 120 or less'),
@@ -91,6 +113,13 @@ export const quickRegisterSchema = z.object({
   abhaNumber: optionalText,
   collectionMode: z.enum(['PROVIDER_COLLECTED', 'SELF_SAMPLED']).default('PROVIDER_COLLECTED'),
   consent: z.coerce.boolean().default(true)
+}).superRefine((data, ctx) => {
+  if (uhidRequired && !data.uhid) {
+    ctx.addIssue({ code: 'custom', message: 'UHID is required', path: ['uhid'] });
+  }
+  if (!data.uhid && !data.aadhaar) {
+    ctx.addIssue({ code: 'custom', message: 'Enter her UHID or a 12-digit Aadhaar number', path: ['aadhaar'] });
+  }
 });
 
 // Phase 2: filled in later, never blocking the collection desk.
@@ -121,6 +150,8 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-
 // /api/patients/search accepted a raw request body with no schema at all.
 export const patientSearchSchema = z.object({
   q: optionalText,
+  // Searching never rejects a half-typed UHID; it simply finds nothing.
+  uhid: z.preprocess((value) => normalizeUhid(value as string) ?? undefined, z.string().optional()),
   fullName: optionalText,
   aadhaar: optionalText,
   abhaNumber: optionalText,

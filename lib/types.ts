@@ -53,6 +53,7 @@ export type Patient = {
   mobile?: string;
   aadhaarLast4?: string;
   abhaNumber?: string;
+  uhid?: string | null;
   centerId?: string;
   centerName?: string;
   createdAt: string;
@@ -64,6 +65,8 @@ export type Sample = {
   patientId: string;
   patientName?: string;
   aadhaarLast4?: string;
+  uhid?: string | null;
+  hisVisitId?: string | null;
   centerId: string;
   centerName?: string;
   collectionMode: 'PROVIDER_COLLECTED' | 'SELF_SAMPLED';
@@ -91,6 +94,7 @@ export type LabResult = {
   sampleId: string;
   sampleCode: string;
   patientName: string;
+  uhid?: string | null;
   result: ResultValue;
   remarks?: string;
   reportedAt: string;
@@ -100,6 +104,7 @@ export type Referral = {
   id: string;
   patientId: string;
   patientName?: string;
+  uhid?: string | null;
   sampleId?: string;
   sampleCode?: string;
   result: ResultValue;

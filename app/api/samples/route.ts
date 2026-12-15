@@ -14,6 +14,8 @@ function sampleSelect() {
            s.sample_id as "sampleId",
            s.patient_id as "patientId",
            p.full_name as "patientName",
+           p.uhid,
+           s.his_visit_id as "hisVisitId",
            pi.aadhaar_last4 as "aadhaarLast4",
            s.center_id as "centerId",
            c.name as "centerName",
@@ -65,10 +67,10 @@ export async function POST(request: Request) {
       const sampleCode = await nextSampleId(user.centerId);
       try {
         rows = await query<any>(
-          `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by)
-           VALUES($1,$2,$3,$4,$5)
+          `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by, his_visit_id)
+           VALUES($1,$2,$3,$4,$5,$6)
            RETURNING id`,
-          [sampleCode, body.patientId, user.centerId, body.collectionMode, user.id]
+          [sampleCode, body.patientId, user.centerId, body.collectionMode, user.id, body.hisVisitId || null]
         );
       } catch (error: any) {
         if (!String(error?.message || '').includes('duplicate key')) throw error;
@@ -80,7 +82,7 @@ export async function POST(request: Request) {
     const sampleRows = await query<any>(`${sampleSelect()} WHERE s.id = $1`, [sampleId]);
     await recordStatusChange(user, sampleId, null, 'COLLECTED', `Collected at ${user.centerName || 'spoke'}`);
     await auditLog(user, 'SAMPLE_CREATED', 'sample', sampleId, { sampleId: sampleRows[0].sampleId, patientId: body.patientId });
-    await outboxEvent('SAMPLE_COLLECTED', 'sample', sampleId, sampleRows[0]);
+    await outboxEvent('SAMPLE_COLLECTED', 'sample', sampleId, sampleRows[0], 'his');
     return NextResponse.json({ sample: sampleRows[0] }, { status: 201 });
   } catch (error) {
     return errorResponse(error, 'samples');
@@ -112,7 +114,7 @@ export async function GET(request: Request) {
     }
     if (q) {
       params.push(`%${q}%`);
-      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length})`;
+      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.uhid ILIKE $${params.length})`;
     }
     if (status) {
       params.push(status);

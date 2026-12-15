@@ -86,7 +86,7 @@ function SamplesView() {
             <div className="field">
               <label>Search patient</label>
               <div className="actions">
-                <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, patient code, or mobile" />
+                <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, UHID, patient code, or mobile" />
                 <button className="btn secondary" onClick={() => load()}>Search</button>
               </div>
             </div>
@@ -177,7 +177,7 @@ function SamplesView() {
                 <tr key={s.id}>
                   <td><input type="checkbox" checked={selectedLabels.includes(s.id)} onChange={() => toggleLabel(s.id)} /></td>
                   <td><strong>{s.sampleId}</strong></td>
-                  <td>{s.patientName || s.patientId}</td>
+                  <td>{s.patientName || s.patientId}{s.uhid && <div className="mini">UHID: {s.uhid}</div>}</td>
                   <td>{s.centerName}</td>
                   <td><span className="badge">{statusLabel(s.status)}</span></td>
                   <td>

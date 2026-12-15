@@ -79,7 +79,7 @@ export default function LabPage() {
                       load();
                     }
                   }}
-                  placeholder="Sample barcode, patient, mobile"
+                  placeholder="Sample barcode, UHID, patient, mobile"
                 />
                 <button className="btn secondary" onClick={load}>Find</button>
               </div>
@@ -89,7 +89,7 @@ export default function LabPage() {
               <select className="select" value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
                 <option value="">Choose sample</option>
                 {samples.map((sample) => (
-                  <option key={sample.id} value={sample.id}>{sample.sampleId} / {sample.patientName} / {sample.centerName}{sample.daysWaiting != null ? ` / waiting ${sample.daysWaiting}d` : ''}</option>
+                  <option key={sample.id} value={sample.id}>{sample.sampleId} / {sample.patientName}{sample.uhid ? ` (${sample.uhid})` : ''} / {sample.centerName}{sample.daysWaiting != null ? ` / waiting ${sample.daysWaiting}d` : ''}</option>
                 ))}
               </select>
             </div>
@@ -120,7 +120,7 @@ export default function LabPage() {
                 {samples.map((sample) => (
                   <tr key={sample.id} className={(sample.daysWaiting ?? 0) > 3 ? 'row-stale' : undefined}>
                     <td><strong>{sample.sampleId}</strong></td>
-                    <td>{sample.patientName}</td>
+                    <td>{sample.patientName}{sample.uhid && <div className="mini">UHID: {sample.uhid}</div>}</td>
                     <td>{sample.centerName}</td>
                     <td>{formatIstDate(sample.receivedAt)}</td>
                     <td>
@@ -146,7 +146,7 @@ export default function LabPage() {
               {results.slice(0, 12).map((row) => (
                 <tr key={row.id}>
                   <td><strong>{row.sampleCode}</strong></td>
-                  <td>{row.patientName}</td>
+                  <td>{row.patientName}{row.uhid && <div className="mini">UHID: {row.uhid}</div>}</td>
                   <td><span className={`badge ${row.result?.startsWith('POSITIVE') ? 'danger' : row.result === 'INVALID_REPEAT_REQUIRED' ? 'warn' : 'ok'}`}>{resultLabel(row.result)}</span></td>
                   <td>{row.reportedAt ? new Date(row.reportedAt).toLocaleString() : '-'}</td>
                 </tr>

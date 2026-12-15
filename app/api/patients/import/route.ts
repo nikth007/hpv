@@ -26,6 +26,7 @@ function normalizeRow(row: Record<string, unknown>) {
     mobile: value(row, ['mobile', 'mobile number', 'phone', 'phone number']),
     aadhaar: value(row, ['aadhaar', 'aadhaar number', 'aadhar', 'aadhar number']),
     abhaNumber: value(row, ['abha', 'abha number', 'abha_number']),
+    uhid: value(row, ['uhid', 'his uhid', 'uhid number', 'uhid no', 'uhid no.']),
     address: value(row, ['address']),
     consent: String(value(row, ['consent', 'consent recorded']) || 'true').toLowerCase() !== 'false'
   };
@@ -39,6 +40,7 @@ function patientSelect() {
            p.dob,
            p.age_years as "ageYears",
            p.mobile,
+           p.uhid,
            pi.aadhaar_last4 as "aadhaarLast4",
            pi.abha_number as "abhaNumber"
     FROM patients p
@@ -53,9 +55,10 @@ async function duplicateFor(body: any, aadhaarHash: string | null, abhaHash: str
      WHERE ($1::text IS NOT NULL AND pi.aadhaar_hash = $1)
         OR ($2::text IS NOT NULL AND pi.abha_hash = $2)
         OR ($3::text IS NOT NULL AND p.mobile = $3 AND lower(p.full_name) = $4 AND ($5::date IS NULL OR p.dob = $5::date))
+        OR ($6::text IS NOT NULL AND p.uhid = $6)
      ORDER BY p.created_at DESC
      LIMIT 1`,
-    [aadhaarHash, abhaHash, body.mobile || null, lowerName, body.dob || null]
+    [aadhaarHash, abhaHash, body.mobile || null, lowerName, body.dob || null, body.uhid || null]
   );
   return rows[0] || null;
 }
@@ -116,8 +119,8 @@ export async function POST(request: Request) {
       }
 
       const patientRows = await query<any>(
-        `INSERT INTO patients(patient_code, full_name, dob, age_years, gender, mobile, address, center_id, consent, created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        `INSERT INTO patients(patient_code, full_name, dob, age_years, gender, mobile, address, center_id, consent, created_by, uhid)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          RETURNING id`,
         [
           await nextPatientCode(user.centerId),
@@ -129,7 +132,8 @@ export async function POST(request: Request) {
           body.address || null,
           user.centerId,
           body.consent,
-          user.id
+          user.id,
+          body.uhid || null
         ]
       );
 
@@ -144,7 +148,8 @@ export async function POST(request: Request) {
       await auditLog(user, 'PATIENT_IMPORTED', 'patient', patientId, {
         row: rowNumber,
         aadhaarStoredAsHash: Boolean(aadhaarHash),
-        abhaStoredAsHash: Boolean(abhaHash)
+        abhaStoredAsHash: Boolean(abhaHash),
+        uhidProvided: Boolean(body.uhid)
       });
     }
 

@@ -30,6 +30,7 @@ export default function SampleLabel({ sample }: { sample: any }) {
       <svg ref={barcodeRef} aria-label={`Barcode ${sample?.sampleId || ''}`} />
       <div className="barcode">{sample?.sampleId}</div>
       <div>Patient: {sample?.patientName || '-'}</div>
+      {sample?.uhid && <div>UHID: {sample.uhid}</div>}
       <div>Masked ID: Aadhaar ****{sample?.aadhaarLast4 || 'NA'}</div>
       <div>Center: {sample?.centerName || '-'}</div>
       <div>Collected: {formatIstDate(sample?.collectionDate)}</div>

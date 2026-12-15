@@ -31,7 +31,7 @@ export default function SampleHistoryPage() {
       <PageHeader
         kicker="Sample history"
         title={sample?.sampleId || 'Sample trail'}
-        subtitle={sample ? `${sample.patientName} / ${sample.centerName}` : undefined}
+        subtitle={sample ? [sample.patientName, sample.uhid && `UHID ${sample.uhid}`, sample.hisVisitId && `HIS visit ${sample.hisVisitId}`, sample.centerName].filter(Boolean).join(' / ') : undefined}
         right={
           <div className="actions no-print">
             <Link className="btn secondary" href={`/samples/${params.id}/label`}>

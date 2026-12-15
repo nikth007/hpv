@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS patients (
   address TEXT,
   center_id UUID REFERENCES centers(id),
   consent BOOLEAN NOT NULL DEFAULT FALSE,
+  -- NHM HIS UHID. Unique per centre (see sql/migrations/005_his_uhid.sql).
+  uhid TEXT,
   created_by UUID REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -49,6 +51,8 @@ CREATE TABLE IF NOT EXISTS patients (
 CREATE INDEX IF NOT EXISTS idx_patients_mobile ON patients(mobile);
 CREATE INDEX IF NOT EXISTS idx_patients_mobile_name_dob ON patients(mobile, lower(full_name), dob);
 CREATE INDEX IF NOT EXISTS idx_patients_center_id ON patients(center_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_uhid_center ON patients(uhid, center_id) WHERE uhid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_patients_uhid ON patients(uhid) WHERE uhid IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS patient_identifiers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -83,6 +87,8 @@ CREATE TABLE IF NOT EXISTS samples (
   referring_clinician TEXT,
   previous_test_history TEXT,
   clinical_details_updated_at TIMESTAMPTZ,
+  -- HIS visit / encounter the sample was taken in. See migration 005.
+  his_visit_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

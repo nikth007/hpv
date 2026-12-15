@@ -56,8 +56,8 @@ export default function ReferralsPage() {
   }
 
   function exportCsv() {
-    const header = ['Patient', 'Sample', 'Result', 'Status', 'Follow-up date', 'Notes'];
-    const rows = referrals.map((r) => [r.patientName, r.sampleCode, resultLabels[r.result] || r.result, statusLabel(r.followUpStatus), r.followUpDate || '', r.notes || '']);
+    const header = ['Patient', 'UHID', 'Sample', 'Result', 'Status', 'Follow-up date', 'Notes'];
+    const rows = referrals.map((r) => [r.patientName, r.uhid || '', r.sampleCode, resultLabels[r.result] || r.result, statusLabel(r.followUpStatus), r.followUpDate || '', r.notes || '']);
     const csv = [header, ...rows].map((row) => row.map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const link = document.createElement('a');
@@ -82,7 +82,7 @@ export default function ReferralsPage() {
               <option value="">All statuses</option>
               {statuses.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
-            <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Patient or sample" style={{ width: 260 }} />
+            <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Patient, UHID or sample" style={{ width: 260 }} />
             <button className="btn secondary" onClick={load}>Apply</button>
           </div>
           <button className="btn secondary" onClick={exportCsv}><Download size={18} aria-hidden="true" />Export</button>
@@ -95,7 +95,7 @@ export default function ReferralsPage() {
                 const current = drafts[referral.id] || {};
                 return (
                   <tr key={referral.id}>
-                    <td><strong>{referral.patientName}</strong></td>
+                    <td><strong>{referral.patientName}</strong>{referral.uhid && <div className="mini">UHID: {referral.uhid}</div>}</td>
                     <td>{referral.sampleCode}</td>
                     <td><span className="badge danger">{resultLabels[referral.result] || referral.result}</span></td>
                     <td>{referral.referredToCenterName || 'IOG Hospital, Egmore'}</td>

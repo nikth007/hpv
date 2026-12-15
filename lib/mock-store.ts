@@ -4,6 +4,8 @@ import { batchCode, patientCode, sampleId as formatSampleId, istDateCode, scopeF
 import { hashIdentifier, maskAbha, normalizeAadhaar, normalizeAbha } from './crypto';
 import { formatIstDate, isIstToday, istDayKey } from './time';
 import { AppError } from './api-error';
+import { decideFromMatches } from './duplicates';
+import { normalizeUhid } from './uhid';
 
 export const demoCenters: Center[] = [
   { id: 'center-hub-iog', code: 'IOG-EGMORE', shortCode: 'IOG', name: 'IOG Hospital, Egmore', centerType: 'hub', district: 'Chennai' },
@@ -87,7 +89,7 @@ export function sampleHistory(user: SessionUser, id: string) {
   const sample = visibleSamples(user).find((s) => s.id === id || s.sampleId === id);
   if (!sample) return null;
   return {
-    sample,
+    sample: { ...sample, uhid: uhidFor(sample.patientId) },
     history: store.__hpvStatusLog!.filter((entry) => entry.sampleId === sample.id)
   };
 }
@@ -132,6 +134,35 @@ function isPositive(result: string) {
 function patientPublic(p: InternalPatient): Patient {
   const { aadhaarHash, abhaHash, ...patient } = p;
   return patient;
+}
+
+// UHID can be recorded on a patient after her first sample (rescreen with
+// UHID), so read it from the patient rather than the copy on the sample.
+function uhidFor(patientId?: string) {
+  return store.__hpvPatients!.find((p) => p.id === patientId)?.uhid || null;
+}
+
+// Same row shape as lib/duplicates.ts findMatches(), so one rule set decides.
+function matchRow(p: InternalPatient, uhid: string | null) {
+  const last = store.__hpvSamples!.filter((s) => s.patientId === p.id).slice(-1)[0];
+  return {
+    patientId: p.id,
+    patientCode: p.patientCode,
+    fullName: p.fullName,
+    uhid: p.uhid || null,
+    matchedByUhid: Boolean(uhid && p.uhid === uhid),
+    centerId: p.centerId || null,
+    centerName: p.centerName,
+    lastSampleId: last?.sampleId || null,
+    lastCollectionDate: last?.collectionDate || null,
+    daysSinceLastSample: last ? Math.floor((Date.now() - Date.parse(last.collectionDate)) / 86400000) : null
+  };
+}
+
+export function localUhidMatches(rawUhid: string) {
+  const uhid = normalizeUhid(rawUhid);
+  if (!uhid) return [];
+  return store.__hpvPatients!.filter((p) => p.uhid === uhid).map((p) => matchRow(p, uhid));
 }
 
 function spokeTodayFor(user: SessionUser) {
@@ -211,20 +242,22 @@ function lastNDays(days: number) {
   });
 }
 
-export function searchPatients(params: { q?: string; aadhaar?: string; abhaNumber?: string; mobile?: string; dob?: string }, user?: SessionUser) {
+export function searchPatients(params: { q?: string; uhid?: string; aadhaar?: string; abhaNumber?: string; mobile?: string; dob?: string }, user?: SessionUser) {
+  const uhid = normalizeUhid(params.uhid);
   const aadhaar = normalizeAadhaar(params.aadhaar);
   const abha = normalizeAbha(params.abhaNumber);
   const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
   const abhaHash = abha ? hashIdentifier(abha) : null;
   const mobile = params.mobile?.replace(/\D/g, '');
   const q = params.q?.toLowerCase().trim();
-  const scope = user && user.role === 'spoke' && !aadhaarHash && !abhaHash ? visiblePatients(user) : store.__hpvPatients!;
+  const scope = user && user.role === 'spoke' && !aadhaarHash && !abhaHash && !uhid ? visiblePatients(user) : store.__hpvPatients!;
   return scope
     .filter((p) => {
+      if (uhid && p.uhid === uhid) return true;
       if (aadhaarHash && p.aadhaarHash === aadhaarHash) return true;
       if (abhaHash && p.abhaHash === abhaHash) return true;
       if (mobile && p.mobile?.replace(/\D/g, '') === mobile) return true;
-      if (q && (p.fullName.toLowerCase().includes(q) || p.patientCode.toLowerCase().includes(q) || p.mobile?.includes(q))) return true;
+      if (q && (p.fullName.toLowerCase().includes(q) || p.patientCode.toLowerCase().includes(q) || p.mobile?.includes(q) || p.uhid?.toLowerCase().includes(q))) return true;
       return false;
     })
     .map(patientPublic);
@@ -235,7 +268,10 @@ export function createPatient(input: any, user: SessionUser) {
   const abha = normalizeAbha(input.abhaNumber);
   const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
   const abhaHash = abha ? hashIdentifier(abha) : null;
-  const duplicate = store.__hpvPatients!.find((p) => (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash));
+  const uhid = normalizeUhid(input.uhid);
+  const duplicate = store.__hpvPatients!.find((p) =>
+    (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash) || (uhid && p.uhid === uhid)
+  );
   if (duplicate) return { duplicate: patientPublic(duplicate) };
 
   const center = getCenter(user.centerId);
@@ -249,6 +285,7 @@ export function createPatient(input: any, user: SessionUser) {
     mobile: input.mobile || undefined,
     aadhaarLast4: aadhaar ? aadhaar.slice(-4) : undefined,
     abhaNumber: abha ? maskAbha(abha) || undefined : undefined,
+    uhid,
     aadhaarHash,
     abhaHash,
     centerId: user.centerId || undefined,
@@ -270,6 +307,8 @@ export function createSample(input: any, user: SessionUser) {
     patientId: patient.id,
     patientName: patient.fullName,
     aadhaarLast4: patient.aadhaarLast4,
+    uhid: patient.uhid || null,
+    hisVisitId: input.hisVisitId || null,
     centerId: center?.id || patient.centerId || 'unknown',
     centerName: center?.name,
     collectionMode: input.collectionMode || 'PROVIDER_COLLECTED',
@@ -291,7 +330,9 @@ export function listSamples(
   if (options.id) samples = samples.filter((s) => s.id === options.id || s.sampleId === options.id);
   if (options.q) {
     const q = options.q.toLowerCase();
-    samples = samples.filter((s) => s.sampleId.toLowerCase().includes(q) || s.patientName?.toLowerCase().includes(q));
+    samples = samples.filter((s) =>
+      s.sampleId.toLowerCase().includes(q) || s.patientName?.toLowerCase().includes(q) || uhidFor(s.patientId)?.toLowerCase().includes(q)
+    );
   }
   if (options.status) samples = samples.filter((s) => s.status === options.status);
   if (options.today) samples = samples.filter((s) => isIstToday(s.collectionDate));
@@ -320,6 +361,7 @@ export function listSamples(
       : null;
     return {
       ...sample,
+      uhid: uhidFor(sample.patientId),
       receivedAt,
       daysWaiting,
       ...(result ? { result: result.result, reportedAt: result.reportedAt } : {})
@@ -422,6 +464,7 @@ export function createResult(input: any, user: SessionUser) {
     sampleId: sample.id,
     sampleCode: sample.sampleId,
     patientName: patient?.fullName || sample.patientName || 'Patient',
+    uhid: patient?.uhid || null,
     result: input.result,
     remarks: input.remarks || undefined,
     reportedAt: new Date().toISOString()
@@ -435,6 +478,7 @@ export function createResult(input: any, user: SessionUser) {
       id: randomUUID(),
       patientId: patient.id,
       patientName: patient.fullName,
+      uhid: patient.uhid || null,
       sampleId: sample.id,
       sampleCode: sample.sampleId,
       result: input.result,
@@ -454,9 +498,10 @@ export function listResults(user?: SessionUser) {
 }
 
 export function listReferrals(user?: SessionUser) {
-  if (!user || user.role !== 'spoke') return store.__hpvReferrals!.slice().reverse();
+  const withUhid = (r: Referral) => ({ ...r, uhid: uhidFor(r.patientId) });
+  if (!user || user.role !== 'spoke') return store.__hpvReferrals!.slice().reverse().map(withUhid);
   const patientIds = new Set(visiblePatients(user).map((p) => p.id));
-  return store.__hpvReferrals!.filter((r) => patientIds.has(r.patientId)).slice().reverse();
+  return store.__hpvReferrals!.filter((r) => patientIds.has(r.patientId)).slice().reverse().map(withUhid);
 }
 
 export function updateReferral(id: string, input: any) {
@@ -569,6 +614,7 @@ export function demoReport(tab: string, range: { from: string; to: string }, cen
           return {
             id: referral.id,
             patientName: referral.patientName || patient?.fullName,
+            uhid: patient?.uhid || null,
             mobile: patient?.mobile,
             sampleCode: referral.sampleCode || sample?.sampleId,
             centerName: sample?.centerName,
@@ -640,47 +686,41 @@ export function quickRegister(input: any, user: SessionUser) {
   const abha = normalizeAbha(input.abhaNumber);
   const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
   const abhaHash = abha ? hashIdentifier(abha) : null;
+  const uhid = normalizeUhid(input.uhid);
   const matches = store.__hpvPatients!.filter(
-    (p) => (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash)
+    (p) => (aadhaarHash && p.aadhaarHash === aadhaarHash) || (abhaHash && p.abhaHash === abhaHash) || (uhid && p.uhid === uhid)
   );
+  const rows = matches
+    .map((p) => matchRow(p, uhid))
+    .sort((a, b) => (b.lastCollectionDate || '').localeCompare(a.lastCollectionDate || ''));
+  // The same rule set as the database path (lib/duplicates.ts).
+  const decision = decideFromMatches(rows, user, uhid);
   const center = getCenter(user.centerId);
-  const lastSampleFor = (id: string) => store.__hpvSamples!.filter((s) => s.patientId === id).slice(-1)[0];
-  const summarise = (p: InternalPatient) => {
-    const last = lastSampleFor(p.id);
-    const sameCenter = p.centerId === user.centerId;
-    const days = last ? Math.floor((Date.now() - Date.parse(last.collectionDate)) / 86400000) : null;
-    return {
-      patientId: p.id,
-      patientCode: p.patientCode,
-      fullName: sameCenter || user.role !== 'spoke' ? p.fullName : undefined,
-      centerName: p.centerName,
-      sameCenter,
-      lastSampleId: last?.sampleId,
-      lastCollectionDate: last?.collectionDate,
-      daysSinceLastSample: days
-    };
-  };
 
-  const sameCenterMatch = matches.find((p) => p.centerId === user.centerId);
+  if (decision.action === 'BLOCK') return { duplicate: decision.match, blockMessage: decision.message };
+
   let reusePatient: InternalPatient | undefined;
-  let notice: string | null = null;
   let linkTo: InternalPatient | undefined;
+  let notice: string | null = null;
 
-  if (sameCenterMatch) {
-    const match = summarise(sameCenterMatch);
-    const days = match.daysSinceLastSample;
-    if (days !== null && days < 30) {
-      const when = match.lastCollectionDate ? formatIstDate(match.lastCollectionDate) : 'recently';
-      return {
-        duplicate: match,
-        blockMessage: `This person was already registered here ${days} day${days === 1 ? '' : 's'} ago. Sample ${match.lastSampleId} was collected on ${when}.`
-      };
+  if (decision.action === 'REUSE') {
+    reusePatient = store.__hpvPatients!.find((p) => p.id === decision.patientId)!;
+    if (decision.setUhid) reusePatient.uhid = decision.setUhid;
+    // Fill identifiers this record did not have yet; never overwrite one.
+    if (aadhaarHash && !reusePatient.aadhaarHash) {
+      reusePatient.aadhaarHash = aadhaarHash;
+      reusePatient.aadhaarLast4 = aadhaar!.slice(-4);
     }
-    reusePatient = sameCenterMatch;
-    notice = `Existing patient ${sameCenterMatch.patientCode} reused \u2014 last screened ${days ?? 'over 30'} days ago.`;
-  } else if (matches.length) {
-    linkTo = matches[0];
-    notice = `This person is also registered at ${matches[0].centerName || 'another centre'}. The records have been linked.`;
+    if (abhaHash && !reusePatient.abhaHash) {
+      reusePatient.abhaHash = abhaHash;
+      reusePatient.abhaNumber = maskAbha(abha!) || undefined;
+    }
+    notice = `Existing patient ${reusePatient.patientCode} reused \u2014 last screened ${decision.match.daysSinceLastSample ?? 'over 30'} days ago.`;
+  } else if (decision.action === 'LINK') {
+    linkTo = store.__hpvPatients!.find((p) => p.id === decision.match.patientId);
+    notice = decision.matchedBy === 'uhid'
+      ? `This UHID is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`
+      : `This person is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`;
   }
 
   const patient: InternalPatient = reusePatient || {
@@ -692,6 +732,7 @@ export function quickRegister(input: any, user: SessionUser) {
     mobile: input.mobile,
     aadhaarLast4: aadhaar ? aadhaar.slice(-4) : undefined,
     abhaNumber: abha ? maskAbha(abha) || undefined : undefined,
+    uhid,
     aadhaarHash,
     abhaHash,
     centerId: user.centerId || undefined,
@@ -710,6 +751,8 @@ export function quickRegister(input: any, user: SessionUser) {
     patientId: patient.id,
     patientName: patient.fullName,
     aadhaarLast4: patient.aadhaarLast4,
+    uhid: patient.uhid || null,
+    hisVisitId: input.hisVisitId || null,
     centerId: center?.id || 'unknown',
     centerName: center?.name,
     collectionMode: input.collectionMode || 'PROVIDER_COLLECTED',

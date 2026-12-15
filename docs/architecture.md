@@ -71,7 +71,7 @@ IST. Helpers are in `lib/time.ts`.
 1. Aadhaar exact match through HMAC using `IDENTIFIER_PEPPER`.
 2. ABHA exact match through HMAC using `IDENTIFIER_PEPPER`.
 3. Mobile + name + DOB as a soft duplicate warning.
-4. Future HIS/UHID matching through `external_patient_links`.
+4. HIS UHID first: `patients.uhid` (unique per centre) matches before Aadhaar and ABHA. Aadhaar or ABHA recorded against a different UHID is blocked.
 
 The app never stores full Aadhaar. ABHA is stored as a masked display value plus hash.
 
@@ -84,8 +84,9 @@ The app never stores full Aadhaar. ABHA is stored as a masked display value plus
 
 ## Interoperability Hooks
 
-- `external_patient_links` can store HIS UHID, LIS IDs, or program IDs.
-- `outbox_events` queues future events such as `SAMPLE_COLLECTED`, `BATCH_DISPATCHED`, `BATCH_RECEIVED`, `RESULT_REPORTED`, and `POSITIVE_REFERRAL_CREATED`.
+- `patients.uhid` holds the NHM HIS UHID and `samples.his_visit_id` the HIS encounter. `GET /api/patients/uhid` checks local records and the HIS patient lookup (`lib/his.ts`).
+- `external_patient_links` can store LIS IDs or other program IDs.
+- `outbox_events` queues events (result and referral events carry UHID and visit ID, addressed to `his`) such as `SAMPLE_COLLECTED`, `BATCH_DISPATCHED`, `BATCH_RECEIVED`, `RESULT_REPORTED`, and `POSITIVE_REFERRAL_CREATED`.
 - `/api/integrations/lis/import` stages future LIS imports.
 - `/api/integrations/lis/webhook` stages future LIS or lab machine push payloads.
 - `/api/integrations/abdm` stages future ABDM/ABHA consent-link activity.

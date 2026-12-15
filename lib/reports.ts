@@ -107,6 +107,7 @@ export async function followUpTracker(centerId?: string | null) {
   return query<any>(
     `SELECT r.id,
             p.full_name as "patientName",
+            p.uhid,
             p.mobile,
             s.sample_id as "sampleCode",
             c.name as "centerName",

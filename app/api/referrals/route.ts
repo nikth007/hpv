@@ -11,6 +11,8 @@ function referralSelect() {
     SELECT r.id,
            r.patient_id as "patientId",
            p.full_name as "patientName",
+           p.uhid,
+           p.mobile,
            r.sample_id as "sampleId",
            s.sample_id as "sampleCode",
            r.result,
@@ -47,7 +49,7 @@ export async function GET(request: Request) {
     }
     if (q) {
       params.push(`%${q}%`);
-      where += ` AND (p.full_name ILIKE $${params.length} OR s.sample_id ILIKE $${params.length})`;
+      where += ` AND (p.full_name ILIKE $${params.length} OR s.sample_id ILIKE $${params.length} OR p.uhid ILIKE $${params.length})`;
     }
 
     const referrals = await query<any>(

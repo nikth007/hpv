@@ -116,9 +116,9 @@ export async function GET(request: Request) {
         return csvResponse(
           'hpv-followup-tracker.csv',
           toCsv(
-            ['Patient name', 'Mobile', 'Sample ID', 'Spoke', 'Result', 'Result date', 'Referral status', 'Days since result'],
+            ['Patient name', 'UHID', 'Mobile', 'Sample ID', 'Spoke', 'Result', 'Result date', 'Referral status', 'Days since result'],
             rows.map((r) => [
-              r.patientName, r.mobile, r.sampleCode, r.centerName,
+              r.patientName, r.uhid, r.mobile, r.sampleCode, r.centerName,
               RESULT_LABELS[r.result] || r.result,
               formatIstDate(r.resultDate),
               FOLLOW_UP_LABELS[r.followUpStatus] || r.followUpStatus,
@@ -163,9 +163,9 @@ function demoCsv(tab: string, payload: any) {
   }
   if (tab === 'followup') {
     return toCsv(
-      ['Patient name', 'Mobile', 'Sample ID', 'Spoke', 'Result', 'Result date', 'Referral status', 'Days since result'],
+      ['Patient name', 'UHID', 'Mobile', 'Sample ID', 'Spoke', 'Result', 'Result date', 'Referral status', 'Days since result'],
       (payload.rows || []).map((r: any) => [
-        r.patientName, r.mobile, r.sampleCode, r.centerName,
+        r.patientName, r.uhid, r.mobile, r.sampleCode, r.centerName,
         RESULT_LABELS[r.result] || r.result, formatIstDate(r.resultDate),
         FOLLOW_UP_LABELS[r.followUpStatus] || r.followUpStatus, r.daysSinceResult
       ])

@@ -29,6 +29,12 @@ SESSION_SECRET=<long random secret, 32+ chars>
 IDENTIFIER_PEPPER=<long random secret, 32+ chars>
 LIS_WEBHOOK_SECRET=<long random secret; shared with the LIS sender>
 NEXT_PUBLIC_DEMO_MODE=false
+
+# NHM HIS link (all optional)
+NEXT_PUBLIC_REQUIRE_UHID=false
+HIS_PATIENT_LOOKUP_URL=https://his.example/api/patients/{uhid}
+HIS_API_TOKEN=<token issued by NHM IT>
+HIS_API_TIMEOUT_MS=5000
 ```
 
 `LIS_WEBHOOK_SECRET` authenticates `POST /api/integrations/lis/webhook`. The
@@ -37,6 +43,32 @@ in an `x-lis-signature` header. Requests without a valid signature are rejected
 with 401, and the endpoint stays closed while the variable is unset.
 
 Never commit `.env.local`.
+
+### HIS UHID
+
+Every woman already has a UHID in NHM HIS, and HPV Sethu uses it as her
+identity:
+
+- Registration starts with the UHID (typed or scanned). The app checks its own
+  records and asks HIS for her name, age and mobile, filling only empty fields.
+- The UHID is stored on `patients.uhid` (unique per centre) and the HIS
+  encounter on `samples.his_visit_id`. Matching by UHID comes before Aadhaar
+  and ABHA; an Aadhaar or ABHA already recorded against a different UHID is
+  blocked for checking.
+- Result and referral events in `outbox_events` carry the UHID and visit ID,
+  addressed to `his`, ready for an NHM delivery worker.
+- `HIS_PATIENT_LOOKUP_URL` is a GET endpoint with a `{uhid}` placeholder; it
+  may return a FHIR Patient, a FHIR Bundle, or plain JSON fields
+  (`name`, `age`/`dob`, `mobile`). `HIS_API_TOKEN` is sent as a Bearer token.
+  Without a URL the lookup is skipped. Demo mode uses a simulated directory:
+  `DEMO-UHID-1001` to `DEMO-UHID-1008`.
+- `NEXT_PUBLIC_REQUIRE_UHID=true` makes the UHID mandatory. Otherwise Aadhaar
+  or ABHA is accepted when she has no UHID yet.
+- Excel/CSV imports accept a `UHID` column.
+
+The UHID columns come from `sql/migrations/005_his_uhid.sql`. Run
+`npm run db:init` after deploying; the app also adds the columns on first use
+if they are missing.
 
 ## Local Setup
 

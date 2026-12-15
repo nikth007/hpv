@@ -18,6 +18,7 @@ function patientSelect() {
            p.gender,
            p.mobile,
            p.address,
+           p.uhid,
            p.center_id as "centerId",
            c.name as "centerName",
            pi.aadhaar_last4 as "aadhaarLast4",
@@ -50,29 +51,32 @@ export async function POST(request: Request) {
     const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
     const abhaHash = abha ? hashIdentifier(abha) : null;
     const lowerName = body.fullName.trim().toLowerCase();
+    const uhid = body.uhid || null;
 
     const duplicateRows = await query<any>(
       `${patientSelect()}
        WHERE ($1::text IS NOT NULL AND pi.aadhaar_hash = $1)
           OR ($2::text IS NOT NULL AND pi.abha_hash = $2)
           OR ($3::text IS NOT NULL AND p.mobile = $3 AND lower(p.full_name) = $4 AND ($5::date IS NULL OR p.dob = $5::date))
+          OR ($6::text IS NOT NULL AND p.uhid = $6)
        ORDER BY p.created_at DESC
        LIMIT 5`,
-      [aadhaarHash, abhaHash, body.mobile || null, lowerName, body.dob || null]
+      [aadhaarHash, abhaHash, body.mobile || null, lowerName, body.dob || null, uhid]
     );
 
     if (duplicateRows.length) {
       await auditLog(user, 'PATIENT_DUPLICATE_BLOCKED', 'patient', duplicateRows[0].id, {
         matchCount: duplicateRows.length,
         aadhaarProvided: Boolean(aadhaar),
-        abhaProvided: Boolean(abha)
+        abhaProvided: Boolean(abha),
+        uhidProvided: Boolean(uhid)
       });
       return NextResponse.json({ error: 'Duplicate patient found', duplicate: duplicateRows[0], matches: duplicateRows }, { status: 409 });
     }
 
     const patientRows = await query<any>(
-      `INSERT INTO patients(patient_code, full_name, dob, age_years, gender, mobile, address, center_id, consent, created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      `INSERT INTO patients(patient_code, full_name, dob, age_years, gender, mobile, address, center_id, consent, created_by, uhid)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        RETURNING id`,
       [
         await nextPatientCode(user.centerId),
@@ -84,7 +88,8 @@ export async function POST(request: Request) {
         body.address || null,
         user.centerId,
         body.consent,
-        user.id
+        user.id,
+        uhid
       ]
     );
 
@@ -99,7 +104,8 @@ export async function POST(request: Request) {
     await auditLog(user, 'PATIENT_CREATED', 'patient', patientId, {
       centerId: user.centerId,
       aadhaarStoredAsHash: Boolean(aadhaarHash),
-      abhaStoredAsHash: Boolean(abhaHash)
+      abhaStoredAsHash: Boolean(abhaHash),
+      uhidProvided: Boolean(uhid)
     });
     return NextResponse.json({ patient: rows[0] }, { status: 201 });
   } catch (error) {
@@ -118,7 +124,7 @@ export async function GET(request: Request) {
     let where = 'WHERE TRUE';
     if (q) {
       params.push(`%${q}%`);
-      where += ` AND (p.full_name ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR p.mobile ILIKE $${params.length})`;
+      where += ` AND (p.full_name ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.uhid ILIKE $${params.length})`;
     }
     if (user.role === 'spoke') {
       params.push(user.centerId);

@@ -8,6 +8,7 @@ import { decideDuplicate, linkPatients } from '@/lib/duplicates';
 import { quickRegister } from '@/lib/mock-store';
 import { nextPatientCode, nextSampleId } from '@/lib/sequence';
 import { quickRegisterSchema } from '@/lib/validators';
+import { AppError } from '@/lib/api-error';
 
 // Phase 1 of the two-phase registration flow (brief section 3.2).
 //
@@ -35,12 +36,14 @@ export async function POST(request: Request) {
     const abha = normalizeAbha(body.abhaNumber);
     const aadhaarHash = aadhaar ? hashIdentifier(aadhaar) : null;
     const abhaHash = abha ? hashIdentifier(abha) : null;
+    const uhid = body.uhid || null;
 
-    const decision = await decideDuplicate(user, aadhaarHash, abhaHash);
+    const decision = await decideDuplicate(user, aadhaarHash, abhaHash, uhid);
 
     if (decision.action === 'BLOCK') {
       await auditLog(user, 'QUICK_REGISTER_BLOCKED_DUPLICATE', 'patient', decision.match.patientId, {
-        daysSinceLastSample: decision.match.daysSinceLastSample
+        daysSinceLastSample: decision.match.daysSinceLastSample,
+        uhidProvided: Boolean(uhid)
       });
       return NextResponse.json({ error: decision.message, duplicate: decision.match }, { status: 409 });
     }
@@ -52,18 +55,47 @@ export async function POST(request: Request) {
       // A later screening round for someone this centre already holds: add the
       // sample to the existing record rather than creating a second patient.
       const rows = await query<any>(
-        `SELECT id, patient_code as "patientCode", full_name as "fullName" FROM patients WHERE id = $1`,
+        `SELECT p.id, p.patient_code as "patientCode", p.full_name as "fullName", p.uhid,
+                pi.aadhaar_last4 as "aadhaarLast4"
+         FROM patients p LEFT JOIN patient_identifiers pi ON pi.patient_id = p.id
+         WHERE p.id = $1`,
         [decision.patientId]
       );
       patient = rows[0];
+      // Fill identifiers this record did not have yet; never overwrite one.
+      if (aadhaarHash || abhaHash) {
+        await query(
+          `UPDATE patient_identifiers
+           SET aadhaar_hash = COALESCE(aadhaar_hash, $2), aadhaar_last4 = COALESCE(aadhaar_last4, $3),
+               abha_hash = COALESCE(abha_hash, $4), abha_number = COALESCE(abha_number, $5)
+           WHERE patient_id = $1`,
+          [patient.id, aadhaarHash, aadhaar ? aadhaar.slice(-4) : null, abhaHash, abha ? maskAbha(abha) : null]
+        );
+        patient.aadhaarLast4 ||= aadhaar ? aadhaar.slice(-4) : null;
+      }
+      if (decision.setUhid) {
+        // Registered before UHID capture: record her UHID on the existing record.
+        await query(`UPDATE patients SET uhid = $1, updated_at = now() WHERE id = $2 AND uhid IS NULL`, [decision.setUhid, patient.id]);
+        patient.uhid = decision.setUhid;
+        await auditLog(user, 'PATIENT_UHID_RECORDED', 'patient', patient.id, { source: 'quick_register' });
+      }
       notice = `Existing patient ${patient.patientCode} reused — last screened ${decision.match.daysSinceLastSample ?? 'over 30'} days ago.`;
     } else {
-      const patientRows = await query<any>(
-        `INSERT INTO patients(patient_code, full_name, age_years, gender, mobile, center_id, consent, created_by)
-         VALUES($1,$2,$3,'female',$4,$5,$6,$7)
-         RETURNING id, patient_code as "patientCode", full_name as "fullName"`,
-        [await nextPatientCode(user.centerId), body.fullName.trim(), body.ageYears, body.mobile, user.centerId, body.consent, user.id]
-      );
+      let patientRows: any[];
+      try {
+        patientRows = await query<any>(
+          `INSERT INTO patients(patient_code, full_name, age_years, gender, mobile, center_id, consent, uhid, created_by)
+           VALUES($1,$2,$3,'female',$4,$5,$6,$7,$8)
+           RETURNING id, patient_code as "patientCode", full_name as "fullName", uhid`,
+          [await nextPatientCode(user.centerId), body.fullName.trim(), body.ageYears, body.mobile, user.centerId, body.consent, uhid, user.id]
+        );
+      } catch (error: any) {
+        // Two desks registering the same UHID at the same moment.
+        if (String(error?.message || '').includes('idx_patients_uhid_center')) {
+          throw new AppError('This UHID was registered at this centre a moment ago. Search for her and collect the sample from her record.', 409);
+        }
+        throw error;
+      }
       patient = patientRows[0];
 
       await query(
@@ -75,20 +107,24 @@ export async function POST(request: Request) {
       if (decision.action === 'LINK') {
         // Registered before at another spoke: allowed, but the two records are
         // linked so follow-up at either site can see the other's history.
-        await linkPatients(user, patient.id, decision.match.patientId);
+        const byUhid = decision.matchedBy === 'uhid';
+        await linkPatients(user, patient.id, decision.match.patientId, byUhid ? 'SAME_UHID_DIFFERENT_CENTER' : 'SAME_IDENTIFIER_DIFFERENT_CENTER');
         await auditLog(user, 'PATIENT_LINKED_ACROSS_CENTERS', 'patient', patient.id, {
           linkedPatientId: decision.match.patientId,
-          otherCenterId: decision.match.centerId
+          otherCenterId: decision.match.centerId,
+          matchedBy: decision.matchedBy
         });
-        notice = `This person is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`;
+        notice = byUhid
+          ? `This UHID is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`
+          : `This person is also registered at ${decision.match.centerName || 'another centre'}. The records have been linked.`;
       }
     }
 
     const sampleRows = await query<any>(
-      `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by)
-       VALUES($1,$2,$3,$4,$5)
-       RETURNING id, sample_id as "sampleId", collection_date as "collectionDate", status`,
-      [await nextSampleId(user.centerId), patient.id, user.centerId, body.collectionMode, user.id]
+      `INSERT INTO samples(sample_id, patient_id, center_id, collection_mode, collected_by, his_visit_id)
+       VALUES($1,$2,$3,$4,$5,$6)
+       RETURNING id, sample_id as "sampleId", collection_date as "collectionDate", status, his_visit_id as "hisVisitId"`,
+      [await nextSampleId(user.centerId), patient.id, user.centerId, body.collectionMode, user.id, body.hisVisitId || null]
     );
     const sample = sampleRows[0];
 
@@ -96,9 +132,11 @@ export async function POST(request: Request) {
     await auditLog(user, 'QUICK_REGISTERED', 'sample', sample.id, {
       patientId: patient.id,
       sampleId: sample.sampleId,
-      aadhaarStoredAsHash: Boolean(aadhaarHash)
+      aadhaarStoredAsHash: Boolean(aadhaarHash),
+      uhidProvided: Boolean(patient.uhid)
     });
-    await outboxEvent('SAMPLE_COLLECTED', 'sample', sample.id, { ...sample, patientId: patient.id });
+    // HIS consumes this event: UHID + visit ID say which record and encounter.
+    await outboxEvent('SAMPLE_COLLECTED', 'sample', sample.id, { ...sample, patientId: patient.id, uhid: patient.uhid || null }, 'his');
 
     return NextResponse.json(
       {
@@ -107,7 +145,8 @@ export async function POST(request: Request) {
         sample: {
           ...sample,
           patientName: patient.fullName,
-          aadhaarLast4: aadhaar ? aadhaar.slice(-4) : null,
+          uhid: patient.uhid || null,
+          aadhaarLast4: aadhaar ? aadhaar.slice(-4) : patient.aadhaarLast4 || null,
           centerName: user.centerName
         }
       },

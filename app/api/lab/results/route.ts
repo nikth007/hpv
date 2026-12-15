@@ -18,8 +18,9 @@ export async function POST(request: Request) {
     if (isDemoMode) return NextResponse.json({ result: createResult(body, user) }, { status: 201 });
 
     const sampleRows = await query<any>(
-      `SELECT s.id, s.patient_id, s.status, s.sample_id
+      `SELECT s.id, s.patient_id, s.status, s.sample_id, s.his_visit_id, p.uhid
        FROM samples s
+       JOIN patients p ON p.id = s.patient_id
        WHERE s.id::text = $1 OR s.sample_id = $1
        LIMIT 1`,
       [body.sampleId]
@@ -62,12 +63,24 @@ export async function POST(request: Request) {
           [sample.patient_id, sample.id, result.id, body.result, hubRows[0]?.id ?? user.centerId, user.id]
         );
         await auditLog(user, 'POSITIVE_REFERRAL_CREATED', 'referral', referralRows[0].id, { sampleId: sample.id, result: body.result });
-        await outboxEvent('POSITIVE_REFERRAL_CREATED', 'referral', referralRows[0].id, { sampleId: sample.id, result: body.result });
+        await outboxEvent('POSITIVE_REFERRAL_CREATED', 'referral', referralRows[0].id, {
+          sampleId: sample.id,
+          sampleCode: sample.sample_id,
+          result: body.result,
+          uhid: sample.uhid || null,
+          hisVisitId: sample.his_visit_id || null
+        }, 'his');
       }
     }
 
     await auditLog(user, 'RESULT_REPORTED', 'lab_result', result.id, { sampleId: sample.id, result: body.result });
-    await outboxEvent('RESULT_REPORTED', 'sample', sample.id, { ...result, sampleCode: sample.sample_id });
+    // HIS writes this to her record: UHID + visit ID identify record and encounter.
+    await outboxEvent('RESULT_REPORTED', 'sample', sample.id, {
+      ...result,
+      sampleCode: sample.sample_id,
+      uhid: sample.uhid || null,
+      hisVisitId: sample.his_visit_id || null
+    }, 'his');
     return NextResponse.json({ result }, { status: 201 });
   } catch (error) {
     return errorResponse(error, 'lab/results');
@@ -90,7 +103,7 @@ export async function GET(request: Request) {
     if (q) {
       params.push(`%${q}%`);
       // A woman phoning for her result gives a phone number, not a barcode.
-      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
+      where += ` AND (s.sample_id ILIKE $${params.length} OR p.full_name ILIKE $${params.length} OR p.mobile ILIKE $${params.length} OR p.patient_code ILIKE $${params.length} OR p.uhid ILIKE $${params.length} OR c.name ILIKE $${params.length})`;
     }
     if (resultFilter) {
       params.push(resultFilter);
@@ -103,6 +116,7 @@ export async function GET(request: Request) {
               p.full_name as "patientName",
               p.mobile,
               p.patient_code as "patientCode",
+              p.uhid,
               c.name as "centerName",
               r.result,
               r.remarks,
