@@ -368,7 +368,10 @@ export function listBatches(user: SessionUser, options: { receivePending?: boole
     ...batch,
     samples: store.__hpvBatchSamples!
       .filter((bs) => bs.batchId === batch.id)
-      .map((bs) => ({ ...bs, sample: store.__hpvSamples!.find((s) => s.id === bs.sampleId) }))
+      .map((bs) => {
+        const sample = store.__hpvSamples!.find((s) => s.id === bs.sampleId);
+        return { ...bs, id: bs.sampleId, sampleId: sample?.sampleId ?? bs.sampleId, patientName: sample?.patientName, sample };
+      })
   }));
 }
 
